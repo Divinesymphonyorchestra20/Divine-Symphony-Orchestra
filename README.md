@@ -10,6 +10,7 @@ Phase One implementation of the official DSO website and its administrative work
 - [PostgreSQL foundation setup and migration notes](docs/DSO_DATABASE_SETUP.md)
 - [CMS environment setup and administrator configuration](docs/DSO_CMS_SETUP.md)
 - [Security hardening, database migration 0004 and local development](docs/DSO_SECURITY_HARDENING.md)
+- [Laravel backend on MySQL (replacing Supabase): status, local setup and security](docs/DSO_LARAVEL_BACKEND.md)
 
 ## Current implementation
 

@@ -15,7 +15,10 @@
     "db:local:migrate": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/local-db.mjs migrate",
     "db:local:reset": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/local-db.mjs reset",
     "test": "vitest run",
-    "audit:prod": "npm audit --omit=dev --audit-level=moderate"
+    "audit:prod": "npm audit --omit=dev --audit-level=moderate",
+    "mysql:setup": "node scripts/local-mysql.mjs setup",
+    "mysql:start": "node scripts/local-mysql.mjs start",
+    "mysql:stop": "node scripts/local-mysql.mjs stop"
   },
   "dependencies": {
     "@vercel/blob": "^2.0.0",
