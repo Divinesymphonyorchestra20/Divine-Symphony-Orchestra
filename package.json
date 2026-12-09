@@ -18,7 +18,8 @@
     "audit:prod": "npm audit --omit=dev --audit-level=moderate",
     "mysql:setup": "node scripts/local-mysql.mjs setup",
     "mysql:start": "node scripts/local-mysql.mjs start",
-    "mysql:stop": "node scripts/local-mysql.mjs stop"
+    "mysql:stop": "node scripts/local-mysql.mjs stop",
+    "legacy:export": "node --env-file=.env.legacy scripts/export-legacy.mjs"
   },
   "dependencies": {
     "@vercel/blob": "^2.0.0",

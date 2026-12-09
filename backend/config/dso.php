@@ -47,4 +47,7 @@ return [
         'disk' => 'media',
         'max_bytes' => 12 * 1024 * 1024,
     ],
+
+    // Connection used by dso:import-legacy. It writes every table, so it runs as the schema owner.
+    'import_connection' => 'migrator',
 ];

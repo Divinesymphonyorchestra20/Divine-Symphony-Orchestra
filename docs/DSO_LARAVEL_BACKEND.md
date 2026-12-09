@@ -8,7 +8,7 @@ The `backend/` folder is a Laravel 12 API that replaces Supabase/PostgreSQL. It 
 
 1. **Laravel API on MySQL** — done (this folder).
 2. **Next.js uses Laravel** — done. Public pages read published content from `/api/public/...`. Admin screens keep calling the same `/api/...` paths, which the Next.js server forwards to Laravel with `X-DSO-Proxy-Secret`. The site's built-in default content stays in Next.js and fills anything that has not been saved yet.
-3. **One-time data import** from Supabase and Vercel Blob into MySQL and the media disk. This needs owner approval and access to Production.
+3. **One-time data import** from Supabase and Vercel Blob into MySQL and the media disk. The tools are built and tested (see below); running them against Production needs owner approval and Production credentials.
 4. **Remove Supabase:** Drizzle, `pg` and the local PostgreSQL scripts.
 
 ## Run it locally
@@ -32,6 +32,48 @@ The local Owner password is `DSO_LOCAL_OWNER_PASSWORD` in `backend/.env`.
 Then run the website from the repository root: put `DSO_BACKEND_URL=http://127.0.0.1:8000` and the same `DSO_PROXY_SECRET` as `backend/.env` in `.env.local`, and run `npm run dev`.
 
 `php artisan serve` handles one request at a time, so admin screens that load several lists at once are slow locally (about half a second per request). Production runs PHP behind a web server with several workers, so this does not apply there.
+
+## One-time import from Supabase and Vercel Blob
+
+Two steps. The export only reads the old systems; the import only writes the new database.
+
+**1. Export (read-only).** Create `.env.legacy` in the repository root (git-ignored), with:
+
+- `LEGACY_DATABASE_URL`: a Postgres connection string for the Supabase Production database. A read-only user is best.
+- `LEGACY_DATABASE_CA_CERT`: Supabase's CA certificate in PEM form. TLS is always verified.
+- `LEGACY_BLOB_READ_WRITE_TOKEN`: the Vercel Blob token. Without it only the database is exported.
+
+Then run:
+
+```
+npm run legacy:export -- .local/legacy-export/production-YYYY-MM-DD
+```
+
+The database is read in one `READ ONLY` snapshot. All `cms/` and `media/` Blob files are downloaded, and each file's size and SHA-256 are recorded in `manifest.json`. Login sessions and rate-limit counters are not exported.
+
+The export folder holds personal data (form submissions, admin emails). Keep it on this machine and delete it once the import is verified.
+
+**2. Import.** Run this on the server that will host the API, against a freshly migrated, empty database:
+
+```
+php artisan dso:import-legacy ../.local/legacy-export/production-YYYY-MM-DD --dry-run
+php artisan dso:import-legacy ../.local/legacy-export/production-YYYY-MM-DD
+```
+
+- Before anything is written, every file is checked against the export's checksums. The import refuses a database that already has content, people, media or administrators.
+- Everything is written in one transaction, so a failure changes nothing. Media files copied by a failed run are removed again.
+- `--dry-run` does all the work and checks, then rolls back.
+- `--replace` (clear the earlier import first) only works with `APP_ENV=local`.
+
+What it does:
+
+- **Administrators** keep their accounts and roles (roles are matched by key). Old passwords use scrypt, which Laravel does not check. Set a new password for each with `php artisan dso:admin:password <email>`.
+- **Content documents:** the database copy is used where one exists. Documents that lived only in Blob are imported as the published version with a first revision; the Visionary Patron page was always Blob-only. When both copies exist, the report names both dates.
+- **Media files** are copied to the private media disk under the same `media/...` names, so links in content keep working. Files the old database did not catalogue get their descriptions from the old `cms/media-library.json`. Which files are public is recalculated from the published content.
+- **People, revisions, form submissions, site settings and the audit history** are copied unchanged. Instruments are matched to the seeded list by slug.
+- Content the new validation would refuse is imported unchanged and listed in the report, so it can be fixed before the next save.
+
+Last tested by importing the local PostgreSQL copy into a fresh database: every row and content document matched the source.
 
 ## How the website talks to the API
 
