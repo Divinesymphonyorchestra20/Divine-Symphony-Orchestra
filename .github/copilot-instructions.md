@@ -2,7 +2,7 @@
 
 ## Project overview
 
-This repository is the DSO website and admin workspace. It is a Next.js 15 + React 19 + TypeScript application using the App Router. The repo is organized around public routes in `app/`, reusable UI in `components/`, server-side data access in `lib/`, and database schema/configuration in `db/`.
+This repository is the DSO website and admin workspace. It is a Next.js 15 + React 19 + TypeScript application using the App Router. The repo is organized around public routes in `app/`, reusable UI in `components/`, server-side code in `lib/` (including `lib/backend-api.ts`, the client for the Laravel API), and the Laravel API itself in `backend/`.
 
 The source-of-truth project guidance lives in the docs folder, especially:
 
@@ -21,9 +21,8 @@ Every public website feature must be implemented together with its matching back
 - Keep the existing Next.js application unless a significant architectural reason requires otherwise.
 - Use the App Router patterns already present under `app/` and keep route shells paired with the corresponding admin/editor work.
 - Prefer server-side data access and validation over browser-local storage or client-only state for shared content.
-- Treat `db/schema.ts` and `db/client.ts` as the canonical database contract for structured content and access control.
-- The project already uses PostgreSQL + Drizzle for shared content, roles, revisions, and session/permission tracking. Keep structured content in the database and keep binary media in Vercel Blob.
-- Preserve the existing History Blob content as a migration backup until the migration to the shared content foundation is verified.
+- Treat the Laravel migrations in `backend/database/migrations/` as the canonical database contract for structured content and access control.
+- All data lives in the Laravel API in `backend/` (MySQL): shared content, roles, revisions, sessions and permissions. The Next.js app reaches it only through `lib/backend-api.ts`. Keep structured content in the database and binary media on the API's private media disk.
 - Do not rely on UI hiding alone for access control; enforce authentication and permissions in server routes, APIs, and data access.
 - Secrets must stay in environment variables and server-only modules. Never expose admin credentials or session secrets to the client.
 - For any content type, keep draft/published publication states explicit and avoid exposing private content through public routes.
@@ -33,7 +32,7 @@ Every public website feature must be implemented together with its matching back
 - `app/`: route pages, admin screens, and API routes.
 - `components/`: reusable React UI for the public site and admin tools.
 - `lib/`: CMS/auth/media/content service helpers and server-side logic.
-- `db/`: Drizzle schema, database connection, and migration support.
+- `backend/`: Laravel API (MySQL): migrations, controllers, middleware, tests. See `docs/DSO_LARAVEL_BACKEND.md`.
 - `docs/`: design, plan, setup, and architecture documents.
 
 ## Working conventions
@@ -49,7 +48,7 @@ Every public website feature must be implemented together with its matching back
 ## Data and publishing rules
 
 - Use database-backed revision history and audit records for meaningful admin changes.
-- Keep media metadata and content records separate from the actual binary files in blob storage.
+- Keep media metadata and content records separate from the actual binary files in media storage.
 - Validate input at API/service boundaries.
 - Use explicit status values such as `draft`, `published`, and archived/unpublished states rather than implicit behavior.
 - Public pages should read only published content; drafts and previews remain private to authorised administrators.
@@ -60,12 +59,9 @@ Before declaring a change complete, run the smallest relevant validation command
 
 - `npm run typecheck`
 
-For database schema changes, check whether generation or migration updates are also required, and prefer the existing Drizzle workflow:
+For database schema changes, add a new Laravel migration in `backend/database/migrations/` and run `php artisan test` in `backend/`. Never edit a migration that has already run in Production.
 
-- `npm run db:generate`
-- `npm run db:migrate`
-
-When there are no project tests, rely on targeted type-checking and careful verification of the changed routes/components.
+Also run `npm test` for the website.
 
 ## Preferred implementation style
 

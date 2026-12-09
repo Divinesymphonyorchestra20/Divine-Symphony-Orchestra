@@ -51,7 +51,7 @@ class DatabaseSeeder extends Seeder
 
             return;
         }
-        $file = base_path('../db/seeds/people-first-stage-review.json');
+        $file = database_path('data/people-first-stage-review.json');
         if (! is_file($file)) {
             $this->command?->warn('People roster file not found; skipped.');
 

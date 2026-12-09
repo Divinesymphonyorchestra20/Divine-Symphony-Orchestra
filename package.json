@@ -6,14 +6,7 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "db:generate": "drizzle-kit generate",
-    "db:migrate": "drizzle-kit migrate",
-    "db:studio": "drizzle-kit studio",
     "typecheck": "tsc --noEmit",
-    "db:local:setup": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/local-db.mjs setup",
-    "db:local:start": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/local-db.mjs start",
-    "db:local:migrate": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/local-db.mjs migrate",
-    "db:local:reset": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/local-db.mjs reset",
     "test": "vitest run",
     "audit:prod": "npm audit --omit=dev --audit-level=moderate",
     "mysql:setup": "node scripts/local-mysql.mjs setup",
@@ -22,20 +15,16 @@
     "legacy:export": "node --env-file=.env.legacy scripts/export-legacy.mjs"
   },
   "dependencies": {
-    "@vercel/blob": "^2.0.0",
-    "drizzle-orm": "^0.45.4",
     "next": "15.5.29",
-    "pg": "^8.16.3",
     "react": "19.1.4",
     "react-dom": "19.1.4"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",
-    "@types/pg": "^8.15.5",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
-    "drizzle-kit": "^0.31.11",
-    "embedded-postgres": "^17.12.0-beta.19",
+    "@vercel/blob": "^2.9.0",
+    "pg": "^8.23.1",
     "typescript": "^5.7.0",
     "vitest": "^5.1.2"
   },

@@ -1,5 +1,7 @@
 # DSO website environment setup
 
+> **Retired (December 2026):** this describes the old Supabase/Vercel Blob backend, which has been replaced by the Laravel API on MySQL. See [DSO_LARAVEL_BACKEND.md](DSO_LARAVEL_BACKEND.md). Kept for history.
+
 The History CMS uses Vercel Blob private storage for its content record and uploaded images.
 
 Required Vercel project environment variables:

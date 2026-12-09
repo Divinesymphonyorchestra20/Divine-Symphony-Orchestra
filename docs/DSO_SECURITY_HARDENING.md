@@ -1,5 +1,7 @@
 # DSO Security Hardening, Database Revamp and Local Development
 
+> **Retired (December 2026):** this describes the old Supabase/Vercel Blob backend, which has been replaced by the Laravel API on MySQL. See [DSO_LARAVEL_BACKEND.md](DSO_LARAVEL_BACKEND.md). Kept for history.
+
 **Date:** 9 December 2026
 **Scope:** Repository changes only. Nothing in this batch touched the Supabase Production database, Vercel settings, environment secrets or live content.
 **Builds on:** [Technical Reconnaissance and Security Report (8 December 2026)](website/DSO_Technical_Reconnaissance_and_Security_Report_2026-12-08.md)

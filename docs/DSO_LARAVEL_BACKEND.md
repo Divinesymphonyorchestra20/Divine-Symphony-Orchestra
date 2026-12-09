@@ -9,7 +9,7 @@ The `backend/` folder is a Laravel 12 API that replaces Supabase/PostgreSQL. It 
 1. **Laravel API on MySQL** — done (this folder).
 2. **Next.js uses Laravel** — done. Public pages read published content from `/api/public/...`. Admin screens keep calling the same `/api/...` paths, which the Next.js server forwards to Laravel with `X-DSO-Proxy-Secret`. The site's built-in default content stays in Next.js and fills anything that has not been saved yet.
 3. **One-time data import** from Supabase and Vercel Blob into MySQL and the media disk. The tools are built and tested (see below); running them against Production needs owner approval and Production credentials.
-4. **Remove Supabase:** Drizzle, `pg` and the local PostgreSQL scripts.
+4. **Remove Supabase** — done. Drizzle, the database client and the local PostgreSQL scripts are gone. Only `pg` and `@vercel/blob` remain, as development-only dependencies of the export script. Remove them, along with `scripts/export-legacy.mjs`, once the Production import is verified.
 
 ## Run it locally
 

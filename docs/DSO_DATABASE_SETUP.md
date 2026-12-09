@@ -1,5 +1,7 @@
 # DSO Database Foundation — Supabase Setup and Migration Notes
 
+> **Retired (December 2026):** this describes the old Supabase/Vercel Blob backend, which has been replaced by the Laravel API on MySQL. See [DSO_LARAVEL_BACKEND.md](DSO_LARAVEL_BACKEND.md). Kept for history.
+
 **Provider selected:** Supabase PostgreSQL.  
 **Status (16 November 2026):** Supabase is directly connected to ChatGPT for this project. The `dso-development` project (`woxiyermlyazsmlpdnrq`, region `eu-west-1`) is active and healthy. The `shared_admin_foundation` migration was applied successfully to its existing `main` branch. Verification confirms 12 public tables, 3 seeded roles, 13 permissions and 24 role-permission assignments. No administrator account or content records have been created or migrated.  
 **Approved architecture:** PostgreSQL for structured records; Vercel Blob retained for media binaries.

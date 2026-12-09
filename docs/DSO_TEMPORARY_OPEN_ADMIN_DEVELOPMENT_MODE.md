@@ -1,5 +1,7 @@
 # DSO Temporary Open Administrator Development Mode
 
+> **Retired (December 2026):** this describes the old Supabase/Vercel Blob backend, which has been replaced by the Laravel API on MySQL. See [DSO_LARAVEL_BACKEND.md](DSO_LARAVEL_BACKEND.md). Kept for history.
+
 > **Superseded on 9 December 2026.** The automatic bypass in local development and Vercel Preview has been removed. Sign-in is now required everywhere. A developer can opt in on their own machine with `DSO_DEV_OPEN_ADMIN=true`; this is refused on Vercel and in production builds. See [DSO_SECURITY_HARDENING.md](DSO_SECURITY_HARDENING.md). The text below is kept as a historical record.
 
 Date: 17 November 2026
