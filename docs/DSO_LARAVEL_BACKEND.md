@@ -2,12 +2,12 @@
 
 The `backend/` folder is a Laravel 12 API that replaces Supabase/PostgreSQL. It owns the database, administrator sign-in, roles and permissions, the audit log, content revisions, People records, media uploads and the orchestra application form.
 
-**Status (December 2026):** step 1 of the migration is complete. The API runs locally against MySQL and is covered by tests. The Next.js website does not use it yet; it still reads Supabase until step 2 is done.
+**Status (December 2026):** steps 1 and 2 are complete. The Next.js website uses this API for everything; it has no database connection of its own. The Production data is still in Supabase and Vercel Blob until the import (step 3).
 
 ## Migration plan
 
 1. **Laravel API on MySQL** — done (this folder).
-2. **Next.js uses Laravel.** Public pages read published content from `/api/public/...`. Admin screens keep calling the same `/api/...` paths, which the Next.js server forwards to Laravel with `X-DSO-Proxy-Secret`. The site's built-in default content stays in Next.js and fills anything that has not been saved yet.
+2. **Next.js uses Laravel** — done. Public pages read published content from `/api/public/...`. Admin screens keep calling the same `/api/...` paths, which the Next.js server forwards to Laravel with `X-DSO-Proxy-Secret`. The site's built-in default content stays in Next.js and fills anything that has not been saved yet.
 3. **One-time data import** from Supabase and Vercel Blob into MySQL and the media disk. This needs owner approval and access to Production.
 4. **Remove Supabase:** Drizzle, `pg` and the local PostgreSQL scripts.
 
@@ -28,6 +28,22 @@ php artisan test             # 22 feature tests against dso_test
 ```
 
 The local Owner password is `DSO_LOCAL_OWNER_PASSWORD` in `backend/.env`.
+
+Then run the website from the repository root: put `DSO_BACKEND_URL=http://127.0.0.1:8000` and the same `DSO_PROXY_SECRET` as `backend/.env` in `.env.local`, and run `npm run dev`.
+
+`php artisan serve` handles one request at a time, so admin screens that load several lists at once are slow locally (about half a second per request). Production runs PHP behind a web server with several workers, so this does not apply there.
+
+## How the website talks to the API
+
+- `lib/backend-api.ts` is the only code that calls Laravel. It runs on the Next.js server and is never sent to the browser.
+- **Public pages** read published content through `/api/public/...`. When nothing has been saved yet, the built-in default content in `lib/*-cms.ts` is shown. If the API is unreachable, pages still render with those defaults, and the error is logged.
+- **Admin screens and the public form** call the same `/api/...` paths as before. Those routes forward each request to Laravel, sending only:
+  - the admin session cookie (other cookies stay on the website);
+  - the visitor's IP;
+  - the shared secret.
+
+  Laravel's responses, including sign-in cookies, are passed back.
+- **Admin content reads** (`/api/admin/homepage` and the other content pages) fill in defaults for anything not saved yet. If the API fails, they return an error instead, so an editor can never save defaults over real content.
 
 ## Security design
 

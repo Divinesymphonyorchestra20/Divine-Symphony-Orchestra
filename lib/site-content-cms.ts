@@ -1,6 +1,4 @@
-import { get, put } from "@vercel/blob";
-import { allowDefaultSeedWithoutBlob, isDatabaseContentStoreEnabled, readContentStoreWithLegacyImport, writeDatabaseContentStore } from "./content-store";
-import { mediaBlobPathFromUrl, syncContentMediaUsage } from "./media-store";
+import { publicGet } from "./backend-api";
 export type ManagedEvent={id:string;title:string;slug:string;status:"draft"|"published"|"archived";startAt:string;endAt:string;venue:string;address?:string;description:string;programme:string;image:string;imageAlt:string;registrationUrl:string;featured:boolean;category?:string;timezone?:string;admission?:string;performers?:string;conductor?:string;archiveSummary?:string;planningMonth?:string;scheduleText?:string;dateStatus?:"provisional"|"confirmed"};
 export type ManagedNews={id:string;title:string;slug:string;status:"draft"|"published"|"archived";publishedAt:string;summary:string;body:string;image:string;imageAlt:string;author:string;sourceUrl:string};
 export type GalleryAlbum={id:string;title:string;description:string;status:"draft"|"published"|"archived";collection:string;coverImage:string;coverAlt:string;sortOrder:number};
@@ -34,65 +32,22 @@ export const defaultMusicSchoolContent:MusicSchoolContent={
  instrumentsEyebrow:"Instrument options",instrumentsTitle:"Find the right place to begin",instrumentsText:"The school’s confirmed instrument catalogue and current class availability are being finalised. Please contact DSO before making an application so the team can advise on current options.",instrumentsLinkLabel:"Ask about instrument availability",instrumentsLinkHref:"/contact?subject=DSO%20Music%20School%20instrument%20enquiry",
  teamEyebrow:"Meet the teaching team",teamTitle:"Musicians who guide the learning",teamText:"Instructor cards link to the existing DSO musician profiles. The school does not create separate biographies.",applicationEyebrow:"Admissions and enquiries",applicationTitle:"Interested in learning with DSO?",applicationText:"Contact the orchestra to ask about current instruments, teaching availability, application steps and the information required for enrolment. The school will confirm programme details directly.",applicationButton:"Contact DSO about applying",applicationHref:"/contact?subject=DSO%20Music%20School%20application",portalNote:"Student account access is not yet available on this website."
 };
-const path="cms/site-content.json";
-function siteContentMediaReferences(content: SiteContent) {
-  const references = [
-    ...content.events.map((item, index) => ({ path: item.image, alt: item.imageAlt, field: `events.${index}`, status: item.status })),
-    ...content.news.map((item, index) => ({ path: item.image, alt: item.imageAlt, field: `news.${index}`, status: item.status })),
-    ...content.albums.map((item, index) => ({ path: item.coverImage, alt: item.coverAlt, field: `gallery.albums.${index}`, status: item.status })),
-    ...(content.siteSettings?.logoPath ? [{ path: content.siteSettings.logoPath, alt: content.siteSettings.brandName + " logo", field: "site_settings.logo", status: "published" }] : []),
-  ];
-  return references.flatMap((item, index) => {
-    const blobPath = mediaBlobPathFromUrl(item.path);
-    return blobPath ? [{
-      blobPath, fieldKey: `site_content.${item.field}`,
-      placement: item.status, sortOrder: index, altText: item.alt || "",
-      state: item.status === "published" ? "published" as const : "draft" as const,
-    }] : [];
-  });
-}
-
-async function readLegacySiteContent(): Promise<SiteContent | null> {
-  if (!process.env.BLOB_READ_WRITE_TOKEN) { if (isDatabaseContentStoreEnabled() && !allowDefaultSeedWithoutBlob()) throw new Error("Private Blob access is not configured; refusing to seed defaults over legacy content."); return null; }
-  const result = await get(path, { access: "private" });
-  if (!result) return null;
-  if (result.statusCode !== 200) throw new Error("Unable to read the retained private Blob content (HTTP " + result.statusCode + ").");
-  const content = JSON.parse(await new Response(result.stream).text()) as SiteContent;
-  if (content.version !== 1 || !Array.isArray(content.events) || !Array.isArray(content.news) || !Array.isArray(content.albums) || !content.contact) {
-    throw new Error("Invalid site content.");
-  }
-  return content;
-}
-
-export async function readSiteContent(): Promise<SiteContent> {
-  const content = await readContentStoreWithLegacyImport({
-    contentType: "site_content", slug: "site-content", title: "DSO Events, News, Gallery and Contact",
-    readLegacy: readLegacySiteContent, fallback: () => empty,
-  });
+/** Fills settings and page copy that have not been saved yet with the built-in defaults. */
+export function normalizeSiteContent(saved: SiteContent | null): SiteContent {
+  const content: SiteContent = saved ? { ...saved, events: [...saved.events] } : { ...empty, events: [...empty.events] };
   if (!content.events.some(event => event.id === "dso-20th-anniversary-2027")) content.events.push(empty.events[0]);
-  const settings = { ...defaultSiteSettings, ...(content.siteSettings || {}) };
+  const siteSettings = { ...defaultSiteSettings, ...(content.siteSettings || {}) };
   const actionPages = { support: { ...defaultActionPages.support, ...(content.actionPages?.support || {}) }, join: { ...defaultActionPages.join, ...(content.actionPages?.join || {}) } };
   const musicSchool = { ...defaultMusicSchoolContent, ...(content.musicSchool || {}) };
-  const normalized: SiteContent = { ...content, siteSettings: settings, actionPages, musicSchool };
-  await syncContentMediaUsage("site_content", "site-content", siteContentMediaReferences(normalized));
-  return normalized;
+  return { ...content, siteSettings, actionPages, musicSchool };
 }
 
-export async function writeSiteContent(content: SiteContent): Promise<void> {
-  const safe = { ...content, siteSettings: { ...defaultSiteSettings, ...(content.siteSettings || {}) }, actionPages: { support: { ...defaultActionPages.support, ...(content.actionPages?.support || {}) }, join: { ...defaultActionPages.join, ...(content.actionPages?.join || {}) } }, musicSchool: { ...defaultMusicSchoolContent, ...(content.musicSchool || {}) }, version: 1 as const, updatedAt: new Date().toISOString() };
-  if (isDatabaseContentStoreEnabled()) {
-    await writeDatabaseContentStore({
-      contentType: "site_content", slug: "site-content", title: "DSO Events, News, Gallery and Contact",
-      payload: safe, publish: true, changeNote: "Saved site content records",
-    });
-    await syncContentMediaUsage("site_content", "site-content", siteContentMediaReferences(safe));
-    return;
+/** Published events, news, gallery, contact and site settings for the public website. */
+export async function readPublishedSiteContent(): Promise<SiteContent> {
+  try {
+    return normalizeSiteContent(await publicGet<SiteContent>("/api/public/content/site-content"));
+  } catch (error) {
+    console.error("Site content could not be loaded; showing built-in defaults.", (error as Error)?.name);
+    return normalizeSiteContent(null);
   }
-  if (!process.env.BLOB_READ_WRITE_TOKEN) throw new Error("Private DSO content storage is not configured.");
-  await put(path, JSON.stringify(safe), {
-    access: "private", addRandomSuffix: false, allowOverwrite: true,
-    contentType: "application/json", cacheControlMaxAge: 0,
-  });
 }
-
-export async function readPublishedSiteContent(){return readSiteContent();}

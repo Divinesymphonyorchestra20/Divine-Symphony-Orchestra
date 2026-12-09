@@ -1,6 +1,4 @@
-import { get, put } from "@vercel/blob";
-import { allowDefaultSeedWithoutBlob, isDatabaseContentStoreEnabled, readContentStoreWithLegacyImport, writeDatabaseContentStore } from "./content-store";
-import { mediaBlobPathFromUrl, syncContentMediaUsage } from "./media-store";
+import { publicGet } from "./backend-api";
 import { uniqueSlug } from "./slug";
 
 export type InstitutionalKey = "about" | "heritage" | "story" | "legacy" | "orchestra" | "members" | "music" | "ministry";
@@ -20,9 +18,8 @@ export const defaultInstitutionalPages: Record<InstitutionalKey,InstitutionalPag
  music:{key:"music",eyebrow:"Listen and experience",title:"Music &",emphasis:"Performances",intro:"Explore the Orchestra’s repertoire, concert programmes and selected recordings as approved material becomes available.",sections:[{heading:"A broad musical identity",body:"The Orchestra’s documented repertoire includes Western classical orchestral music alongside African, Nigerian and Christian compositions."},{heading:"Composers in the historical record",body:"The supplied biographies reference Ludwig van Beethoven, Wolfgang Amadeus Mozart, Gioachino Rossini, Edward Elgar, Dmitri Shostakovich and Franz Schubert. A complete, dated repertoire catalogue remains to be assembled from programmes and scores."},{heading:"Symphonies of Praise III",body:"The May 2016 programme is documented in academic research and included works by Dmitri Shostakovich, Carl Stamitz, Seun Owoaje and Daniel Olukoya, alongside Yoruba and Nigerian musical expression."}],items:[{title:"Symphonies of Praise III",year:"May 2016",category:"Concert programme",description:"A documented ninth-anniversary concert featuring Western classical works and Nigerian musical expression."},{title:"Handel’s Messiah excerpts",year:"April 2018",category:"Public performance",description:"Contemporary press coverage identifies DSO among ensembles taking part in a concert honouring Professor Anthony Mereni, including excerpts from Handel’s Messiah."}],note:"No audio or video files were supplied for this stage. Upload recordings or add verified media links with programme details and publication permissions through the admin editor."},
  ministry:{key:"ministry",eyebrow:"Faith, learning and service",title:"Ministry &",emphasis:"Impact",intro:"Divine Symphony Orchestra forms part of the wider music ministry associated with Mountain of Fire and Miracles Ministries. Its documented place within that musical life connects orchestral performance with worship, learning and service.",sections:[{heading:"DSO within MFM’s wider music ministry",body:"Academic research identifies DSO among the instrumental groups operating at MFM’s international headquarters and describes it as one of the ministry’s more advanced orchestral groups. The research places the Orchestra alongside other instrumental and vocal ensembles within a wider music structure that includes choirs, music schools, orchestras, a cappella groups and bands. This is the institutional context for DSO’s musical work."},{heading:"Music education and youth development",body:"Public reporting in 2017 and 2018 described MFM’s wider music scholarship, training and youth-development programmes, including support for more than 5,000 young people in music and opportunities for talented musicians to pursue advanced study abroad. These are MFM-wide programmes and reported figures; they should not be presented as a DSO-only beneficiary count or as funding delivered solely by the Orchestra."},{heading:"International participation and learning",body:"Stellenbosch University’s Department of Music records that the D.K.O. Orchestra from Nigeria sent a delegation of 35 participants to the Stellenbosch International Chamber Music Festival in 2016. The festival provides coaching, ensemble study and performance opportunities with South African and international musicians. This is a documented example of international musical participation and learning connected with the Orchestra."},{heading:"A careful account of impact",body:"The available record supports DSO’s place within MFM’s wider music ministry and documents selected educational and international activities. It does not yet establish a complete DSO-specific count of scholarship recipients, training beneficiaries, community outreach programmes or financial contributions. Further impact details should be added when the Orchestra’s own records are confirmed."}],items:[{title:"MFM music education and youth development",year:"2017–2018",category:"MFM-wide programme",description:"Public reporting describes music scholarships, training and youth-development initiatives involving more than 5,000 young people. This figure relates to MFM’s wider programmes, not a DSO-only participant count.",link:"https://guardian.ng/art/with-mfm-music-education-gets-reloaded/"},{title:"Music, sport and youth empowerment",year:"29 December 2017",category:"Public reporting",description:"A published interview records Dr. Olukoya’s comments on music, sport and youth empowerment within MFM’s wider programmes.",link:"https://www.vanguardngr.com/2017/12/mfms-committed-music-sports-olukoya/"},{title:"Stellenbosch International Chamber Music Festival",year:"2016",category:"International participation",description:"Stellenbosch University records a 35-person delegation from the D.K.O. Orchestra in Nigeria.",link:"https://www0.sun.ac.za/music/sicmf-community-partners/"},{title:"DSO within MFM’s music ministry",year:"2019",category:"Academic research",description:"A Durham University doctoral thesis identifies DSO among the instrumental groups at MFM’s international headquarters and describes its place within the wider music ministry.",link:"https://etheses.dur.ac.uk/13051/"}],note:"Editorial distinction: the reported 5,000+ figure and music scholarship programmes relate to MFM’s wider initiatives, not to DSO alone. DSO-specific participant, outreach and financial totals remain to be confirmed."}
 };
-const PATH="cms/institutional-content.json";
 const fallback=():InstitutionalStore=>({version:1,updatedAt:"",draft:defaultInstitutionalPages,published:defaultInstitutionalPages});
-function normalizeInstitutionalPages(pages: Partial<Record<InstitutionalKey, InstitutionalPage>>): Record<InstitutionalKey, InstitutionalPage> {
+export function normalizeInstitutionalPages(pages: Partial<Record<InstitutionalKey, InstitutionalPage>>): Record<InstitutionalKey, InstitutionalPage> {
  const merged = { ...defaultInstitutionalPages, ...pages } as Record<InstitutionalKey, InstitutionalPage>;
  for (const key of institutionalKeys) {
   const page = merged[key];
@@ -51,64 +48,22 @@ function ensureHeritageBiography(pages:Record<InstitutionalKey,InstitutionalPage
  const sections=[...page.sections.slice(0,insertAt),biography,...page.sections.slice(insertAt)];
  return {...pages,heritage:{...page,sections}};
 }
-function institutionalMediaReferences(pages: Record<InstitutionalKey, InstitutionalPage>, state: "draft" | "published") {
-  return institutionalKeys.flatMap(key => {
-    const page = pages[key];
-    const heroPath = mediaBlobPathFromUrl(page.heroImage);
-    const hero = heroPath ? [{ blobPath: heroPath, fieldKey: `institutional.${key}.heroImage`, placement: `${state}:${key}:hero`, sortOrder: -1, altText: page.heroImageAlt || "", caption: page.intro || "", credit: "", state }] : [];
-    const items = page.items.flatMap((item, index) => {
-      const blobPath = mediaBlobPathFromUrl(item.image);
-      return blobPath ? [{ blobPath, fieldKey: `institutional.${key}.items.${index}`, placement: `${state}:${key}`, sortOrder: index, altText: item.imageAlt || "", caption: item.description || "", credit: item.credit || "", state }] : [];
-    });
-    return [...hero, ...items];
-  });
-}
-
-async function readLegacyInstitutionalStore(): Promise<InstitutionalStore | null> {
-  if (!process.env.BLOB_READ_WRITE_TOKEN) { if (isDatabaseContentStoreEnabled() && !allowDefaultSeedWithoutBlob()) throw new Error("Private Blob access is not configured; refusing to seed defaults over legacy content."); return null; }
-  const result = await get(PATH, { access: "private" });
-  if (!result) return null;
-  if (result.statusCode !== 200) throw new Error("Unable to read the retained private Blob content (HTTP " + result.statusCode + ").");
-  const data = JSON.parse(await new Response(result.stream).text()) as InstitutionalStore;
-  if (data.version !== 1 || !data.draft || !data.published) throw new Error("Invalid institutional content store.");
-  return { ...data, draft: normalizeInstitutionalPages(data.draft), published: normalizeInstitutionalPages(data.published) };
-}
-
-export async function readInstitutionalStore(): Promise<InstitutionalStore> {
-  const store = await readContentStoreWithLegacyImport({
-    contentType: "institutional", slug: "institutional", title: "DSO Institutional Pages",
-    readLegacy: readLegacyInstitutionalStore, fallback,
-  });
-  const safe = { ...store, draft: normalizeInstitutionalPages(store.draft), published: normalizeInstitutionalPages(store.published) };
-  await syncContentMediaUsage("institutional", "institutional", [
-    ...institutionalMediaReferences(safe.published, "published"),
-    ...institutionalMediaReferences(safe.draft, "draft"),
-  ]);
-  return safe;
-}
-
-export async function writeInstitutionalStore(store: InstitutionalStore, options: { publish?: boolean } = {}): Promise<void> {
-  const safe = {
-    ...store, version: 1 as const, updatedAt: new Date().toISOString(),
-    draft: normalizeInstitutionalPages(store.draft), published: normalizeInstitutionalPages(store.published),
+/** Normalises a saved (or missing) store for the admin editor. */
+export function normalizeInstitutionalStore(store: InstitutionalStore | null): InstitutionalStore {
+  const value = store ?? fallback();
+  return {
+    version: 1, updatedAt: value.updatedAt || "",
+    draft: normalizeInstitutionalPages(value.draft || {}),
+    published: normalizeInstitutionalPages(value.published || {}),
   };
-  if (isDatabaseContentStoreEnabled()) {
-    await writeDatabaseContentStore({
-      contentType: "institutional", slug: "institutional", title: "DSO Institutional Pages",
-      payload: safe, publish: options.publish ?? false,
-      changeNote: options.publish ? "Published institutional pages" : "Saved institutional page draft",
-    });
-    await syncContentMediaUsage("institutional", "institutional", [
-      ...institutionalMediaReferences(safe.published, "published"),
-      ...institutionalMediaReferences(safe.draft, "draft"),
-    ]);
-    return;
-  }
-  if (!process.env.BLOB_READ_WRITE_TOKEN) throw new Error("Private DSO content storage is not configured.");
-  await put(PATH, JSON.stringify(safe), {
-    access: "private", addRandomSuffix: false, allowOverwrite: true,
-    contentType: "application/json", cacheControlMaxAge: 0,
-  });
 }
 
-export async function readInstitutionalPage(key:InstitutionalKey):Promise<InstitutionalPage>{return (await readInstitutionalStore()).published[key]||defaultInstitutionalPages[key]}
+export async function readInstitutionalPage(key: InstitutionalKey): Promise<InstitutionalPage> {
+  try {
+    const published = await publicGet<Partial<Record<InstitutionalKey, InstitutionalPage>>>("/api/public/content/institutional");
+    return normalizeInstitutionalPages(published || {})[key] || defaultInstitutionalPages[key];
+  } catch (error) {
+    console.error("Institutional content could not be loaded; showing built-in defaults.", (error as Error)?.name);
+    return normalizeInstitutionalPages({})[key];
+  }
+}

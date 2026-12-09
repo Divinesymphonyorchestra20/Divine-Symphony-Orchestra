@@ -1,6 +1,4 @@
-import { get, put } from "@vercel/blob";
-import { allowDefaultSeedWithoutBlob, isDatabaseContentStoreEnabled, readContentStoreWithLegacyImport, writeDatabaseContentStore } from "./content-store";
-import { syncContentMediaUsage } from "./media-store";
+import { publicGet } from "./backend-api";
 
 export type PageKey = "history" | "founding-members" | "milestones" | "about" | "music" | "events" | "people" | "gallery" | "contact" | "our-heritage" | "our-story" | "our-legacy" | "orchestra" | "meet-the-members";
 export type Milestone = { id: string; year: string; title: string; kind: string; text: string; published: boolean; editorialNote?: string };
@@ -11,7 +9,6 @@ export type HistoryMediaItem = { id: string; page: PageKey; collection: string; 
 export type HistoryVideo = { id: string; page: PageKey; title: string; description: string; youtubeUrl: string; published: boolean; galleryEntryId?: string; gallerySubEntryId?: string };
 export type HistoryContent = { version: 1; updatedAt: string; milestones: Milestone[]; founders: Founder[]; media: HistoryMediaItem[]; videos: HistoryVideo[]; galleryEntries?: GalleryEntry[] };
 
-const CMS_PATH = "cms/history-content.json";
 
 export const defaultHistoryContent: HistoryContent = {
   version: 1,
@@ -43,50 +40,24 @@ export const defaultHistoryContent: HistoryContent = {
   videos: []
 };
 
-async function readLegacyHistoryContent(): Promise<HistoryContent | null> {
-  if (!process.env.BLOB_READ_WRITE_TOKEN) { if (isDatabaseContentStoreEnabled() && !allowDefaultSeedWithoutBlob()) throw new Error("Private Blob access is not configured; refusing to seed defaults over legacy content."); return null; }
-  const result = await get(CMS_PATH, { access: "private" });
-  if (!result) return null;
-  if (result.statusCode !== 200) throw new Error("Unable to read the retained private Blob content (HTTP " + result.statusCode + ").");
-  const parsed = JSON.parse(await new Response(result.stream).text()) as HistoryContent;
-  if (parsed.version !== 1) throw new Error("Invalid DSO history content version.");
-  return parsed;
+/** Normalises a saved (or missing) history document for the admin editor and the public pages. */
+export function normalizeHistoryContent(content: HistoryContent | null): HistoryContent {
+  const value = content ?? defaultHistoryContent;
+  return { ...value, galleryEntries: Array.isArray(value.galleryEntries) ? value.galleryEntries : [] };
 }
 
+/**
+ * Published history for the public pages. Laravel returns published items only; when nothing has been saved
+ * yet, or the backend is unreachable, the built-in published defaults are shown.
+ */
 export async function readHistoryContent(): Promise<HistoryContent> {
-  const content = await readContentStoreWithLegacyImport({
-    contentType: "history", slug: "history", title: "DSO History and Media",
-    readLegacy: readLegacyHistoryContent, fallback: () => defaultHistoryContent,
-  });
-  await syncContentMediaUsage("history", "history", content.media.map((item, index) => ({
-    blobPath: item.pathname, fieldKey: "history.media",
-    placement: `${item.published ? "published" : "draft"}:${item.page}:${item.collection}`,
-    sortOrder: index, altText: item.alt, caption: item.caption, credit: item.credit,
-    state: item.published ? "published" : "draft",
-  })));
-  return content;
-}
-
-export async function writeHistoryContent(content: HistoryContent): Promise<void> {
-  const safe: HistoryContent = { ...content, galleryEntries: Array.isArray(content.galleryEntries) ? content.galleryEntries : [], version: 1, updatedAt: new Date().toISOString() };
-  if (isDatabaseContentStoreEnabled()) {
-    await writeDatabaseContentStore({
-      contentType: "history", slug: "history", title: "DSO History and Media",
-      payload: safe, publish: true, changeNote: "Saved History, founding-member and media records",
-    });
-    await syncContentMediaUsage("history", "history", safe.media.map((item, index) => ({
-      blobPath: item.pathname, fieldKey: "history.media",
-      placement: `${item.published ? "published" : "draft"}:${item.page}:${item.collection}`,
-      sortOrder: index, altText: item.alt, caption: item.caption, credit: item.credit,
-      state: item.published ? "published" : "draft",
-    })));
-    return;
+  try {
+    const content = await publicGet<HistoryContent>("/api/public/content/history");
+    return normalizeHistoryContent(content ?? publishedHistoryContent(defaultHistoryContent));
+  } catch (error) {
+    console.error("History content could not be loaded; showing built-in defaults.", (error as Error)?.name);
+    return normalizeHistoryContent(publishedHistoryContent(defaultHistoryContent));
   }
-  if (!process.env.BLOB_READ_WRITE_TOKEN) throw new Error("Private DSO content storage is not configured.");
-  await put(CMS_PATH, JSON.stringify(safe), {
-    access: "private", addRandomSuffix: false, allowOverwrite: true,
-    contentType: "application/json", cacheControlMaxAge: 0
-  });
 }
 
 export function publishedHistoryContent(content: HistoryContent): HistoryContent {

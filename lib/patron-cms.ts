@@ -1,4 +1,4 @@
-import { get, put } from "@vercel/blob";
+import { publicGet } from "./backend-api";
 
 export type PatronSection = { id: string; heading: string; paragraphs: string[] };
 export type PatronPortrait = { pathname: string; alt: string; caption: string; credit: string; published: boolean };
@@ -73,28 +73,16 @@ export const defaultPatronPage: PatronPage = {
   portrait: { pathname: "", alt: "Dr. Daniel Kolawole Olukoya", caption: "", credit: "", published: false }
 };
 
-const PATH = "cms/patron-profile-content.json";
-const fallback = (): PatronStore => ({ version: 1, updatedAt: "", draft: defaultPatronPage, published: defaultPatronPage });
-
-export async function readPatronStore(): Promise<PatronStore> {
-  if (!process.env.BLOB_READ_WRITE_TOKEN) return fallback();
-  try {
-    const result = await get(PATH, { access: "private" });
-    if (!result || result.statusCode !== 200) return fallback();
-    const data = JSON.parse(await new Response(result.stream).text()) as PatronStore;
-    if (data.version !== 1 || !data.draft || !data.published) return fallback();
-    return data;
-  } catch { return fallback(); }
-}
-
-export async function writePatronStore(store: PatronStore): Promise<void> {
-  if (!process.env.BLOB_READ_WRITE_TOKEN) throw new Error("Private DSO content storage is not configured.");
-  await put(PATH, JSON.stringify({ ...store, version: 1, updatedAt: new Date().toISOString() }), {
-    access: "private", addRandomSuffix: false, allowOverwrite: true,
-    contentType: "application/json", cacheControlMaxAge: 0
-  });
+/** Normalises a saved (or missing) store for the admin editor. */
+export function normalizePatronStore(store: Partial<PatronStore> | null): PatronStore {
+  return { version: 1, updatedAt: store?.updatedAt || "", draft: store?.draft || defaultPatronPage, published: store?.published || defaultPatronPage };
 }
 
 export async function readPublishedPatronPage(): Promise<PatronPage> {
-  return (await readPatronStore()).published;
+  try {
+    return (await publicGet<PatronPage>("/api/public/content/patron-profile")) || defaultPatronPage;
+  } catch (error) {
+    console.error("Patron profile could not be loaded; showing built-in defaults.", (error as Error)?.name);
+    return defaultPatronPage;
+  }
 }

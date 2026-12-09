@@ -1,6 +1,4 @@
-import { get, put } from "@vercel/blob";
-import { allowDefaultSeedWithoutBlob, isDatabaseContentStoreEnabled, readContentStoreWithLegacyImport, writeDatabaseContentStore } from "./content-store";
-import { mediaBlobPathFromUrl, syncContentMediaUsage } from "./media-store";
+import { publicGet } from "./backend-api";
 
 export type HomeLink = { title: string; description: string; href: string; icon: string };
 export type HomeImage = { src: string; alt: string; position: string; caption: string; credit: string };
@@ -59,75 +57,33 @@ export const defaultHomepageContent: HomepageContent = {
   ]
 };
 
-const STORE_PATH = "cms/homepage-content.json";
-function fallbackHomepageStore(): HomepageStore {
-  return { version: 1, updatedAt: defaultHomepageContent.updatedAt, draft: defaultHomepageContent, published: defaultHomepageContent };
-}
-
-async function readLegacyHomepageStore(): Promise<HomepageStore | null> {
-  if (!process.env.BLOB_READ_WRITE_TOKEN) { if (isDatabaseContentStoreEnabled() && !allowDefaultSeedWithoutBlob()) throw new Error("Private Blob access is not configured; refusing to seed defaults over legacy content."); return null; }
-  const result = await get(STORE_PATH, { access: "private" });
-  if (!result) return null;
-  if (result.statusCode !== 200) throw new Error("Unable to read the retained private Blob content (HTTP " + result.statusCode + ").");
-  const parsed = JSON.parse(await new Response(result.stream).text()) as HomepageStore;
-  if (parsed.version !== 1 || !parsed.draft || !parsed.published) throw new Error("Invalid homepage content.");
-  return parsed;
-}
-
-function homepageMediaReferences(content: HomepageContent, state: "draft" | "published") {
-  const images = [
-    { image: content.hero.image, fieldKey: "homepage.hero" },
-    { image: content.feature.image, fieldKey: "homepage.feature" },
-    ...content.media.items.map((item, index) => ({ image: item.image, fieldKey: `homepage.media.${index}` })),
-  ];
-  return images.flatMap((item, index) => {
-    const blobPath = mediaBlobPathFromUrl(item.image.src);
-    return blobPath ? [{
-      blobPath, fieldKey: item.fieldKey, placement: state,
-      sortOrder: index, altText: item.image.alt, caption: item.image.caption, credit: item.image.credit, state,
-    }] : [];
-  });
-}
-
-export async function readHomepageStore(): Promise<HomepageStore> {
-  const store = await readContentStoreWithLegacyImport({
-    contentType: "homepage", slug: "homepage", title: "DSO Homepage",
-    readLegacy: readLegacyHomepageStore, fallback: fallbackHomepageStore,
-  });
-  const withSectionDefaults = (content: HomepageContent): HomepageContent => ({
+/** Adds sections introduced after the content was saved. */
+function withSectionDefaults(content: HomepageContent): HomepageContent {
+  return {
     ...content,
     news: content.news || defaultHomepageContent.news,
     sections: [
       ...content.sections,
       ...defaultHomepageContent.sections.filter(section => !content.sections.some(existing => existing.id === section.id)),
     ],
-  });
-  const normalized = { ...store, draft: withSectionDefaults(store.draft), published: withSectionDefaults(store.published) };
-  await syncContentMediaUsage("homepage", "homepage", [
-    ...homepageMediaReferences(normalized.published, "published"),
-    ...homepageMediaReferences(normalized.draft, "draft"),
-  ]);
-  return normalized;
+  };
 }
 
-export async function writeHomepageStore(store: HomepageStore, options: { publish?: boolean } = {}): Promise<void> {
-  const safe = { ...store, version: 1 as const, updatedAt: new Date().toISOString() };
-  if (isDatabaseContentStoreEnabled()) {
-    await writeDatabaseContentStore({
-      contentType: "homepage", slug: "homepage", title: "DSO Homepage",
-      payload: safe, publish: options.publish ?? false,
-      changeNote: options.publish ? "Published homepage content" : "Saved homepage draft",
-    });
-    await syncContentMediaUsage("homepage", "homepage", [
-      ...homepageMediaReferences(safe.published, "published"),
-      ...homepageMediaReferences(safe.draft, "draft"),
-    ]);
-    return;
-  }
-  if (!process.env.BLOB_READ_WRITE_TOKEN) throw new Error("Private DSO content storage is not configured.");
-  await put(STORE_PATH, JSON.stringify(safe), { access: "private", addRandomSuffix: false, allowOverwrite: true, contentType: "application/json", cacheControlMaxAge: 0 });
+/** Normalises a saved (or missing) homepage store for the admin editor. */
+export function normalizeHomepageStore(store: Partial<HomepageStore> | null): HomepageStore {
+  return {
+    version: 1,
+    updatedAt: store?.updatedAt || defaultHomepageContent.updatedAt,
+    draft: withSectionDefaults(store?.draft || defaultHomepageContent),
+    published: withSectionDefaults(store?.published || defaultHomepageContent),
+  };
 }
 
 export async function readPublishedHomepage(): Promise<HomepageContent> {
-  return (await readHomepageStore()).published;
+  try {
+    return withSectionDefaults((await publicGet<HomepageContent>("/api/public/content/homepage")) || defaultHomepageContent);
+  } catch (error) {
+    console.error("Homepage content could not be loaded; showing built-in defaults.", (error as Error)?.name);
+    return withSectionDefaults(defaultHomepageContent);
+  }
 }
