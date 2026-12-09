@@ -16,7 +16,9 @@ const peopleDatabaseAvailable = isDatabaseContentStoreEnabled();
 export async function GET(request: NextRequest, context: { params: Promise<{ pathname: string[] }> }) {
   const { pathname } = await context.params;
   const key = pathname.join("/");
-  if (!key.startsWith("media/")) return new NextResponse("Not found", { status: 404 });
+  if (!key.startsWith("media/") || key.length > 500 || key.split("/").some(part => part === ".." || part === "." || part === "")) {
+    return new NextResponse("Not found", { status: 404 });
+  }
 
   const [history, home, institutional, site, patron] = await Promise.all([
     readHistoryContent(),
@@ -67,11 +69,16 @@ export async function GET(request: NextRequest, context: { params: Promise<{ pat
 
   let archived = false;
   if (peopleDatabaseAvailable) {
-    const asset = await queryDatabase<{ status: string }>(
-      "SELECT status FROM public.media_assets WHERE blob_path = $1 LIMIT 1",
-      [key],
-    );
-    archived = asset.rows[0]?.status === "archived";
+    try {
+      const asset = await queryDatabase<{ status: string }>(
+        "SELECT status FROM public.media_assets WHERE blob_path = $1 LIMIT 1",
+        [key],
+      );
+      archived = asset.rows[0]?.status === "archived";
+    } catch {
+      // Fail closed: if the status cannot be confirmed, do not serve it publicly.
+      archived = true;
+    }
   } else {
     try {
       const assets = await readBlobMediaAssets();
@@ -91,6 +98,8 @@ export async function GET(request: NextRequest, context: { params: Promise<{ pat
         "Content-Type": result.blob.contentType || "application/octet-stream",
         "Cache-Control": publiclyAvailable ? "public, max-age=3600, s-maxage=86400" : "private, no-store",
         "X-Content-Type-Options": "nosniff",
+        "Content-Security-Policy": "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; sandbox",
+        "Content-Disposition": "inline",
       },
     });
   } catch {

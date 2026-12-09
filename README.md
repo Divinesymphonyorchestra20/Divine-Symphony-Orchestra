@@ -9,6 +9,7 @@ Phase One implementation of the official DSO website and its administrative work
 - [Workstream 1 technical audit and architecture recommendation](docs/DSO_Workstream_1_Technical_Audit_and_Architecture.md)
 - [PostgreSQL foundation setup and migration notes](docs/DSO_DATABASE_SETUP.md)
 - [CMS environment setup and administrator configuration](docs/DSO_CMS_SETUP.md)
+- [Security hardening, database migration 0004 and local development](docs/DSO_SECURITY_HARDENING.md)
 
 ## Current implementation
 
@@ -18,6 +19,17 @@ Phase One implementation of the official DSO website and its administrative work
 - Site-wide page register at `/admin/site-pages`, showing which matching admin capabilities remain to be built.
 
 The non-History page routes are currently structural shells, not complete CMS-managed sections. The homepage editor at `/admin` remains a browser-local preview prototype. The History Manager is the existing shared CMS module; its administrator password must be configured in Vercel before sign-in can be used.
+
+## Local development
+
+```bash
+npm install
+npm run db:local:setup   # once: .env.local, local PostgreSQL 17, migrations, local Owner account
+npm run db:local:start   # keep running in one terminal
+npm run dev              # http://localhost:3000, sign in at /admin as owner@dso.test (password in .env.local)
+```
+
+Checks: `npm run typecheck`, `npm test`, `npm run build`. All environment variables are documented in `.env.example`.
 
 ## Project rule
 

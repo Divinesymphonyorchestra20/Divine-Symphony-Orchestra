@@ -1,5 +1,5 @@
 import { get, put } from "@vercel/blob";
-import { isDatabaseContentStoreEnabled, readContentStoreWithLegacyImport, writeDatabaseContentStore } from "./content-store";
+import { allowDefaultSeedWithoutBlob, isDatabaseContentStoreEnabled, readContentStoreWithLegacyImport, writeDatabaseContentStore } from "./content-store";
 import { mediaBlobPathFromUrl, syncContentMediaUsage } from "./media-store";
 
 export type HomeLink = { title: string; description: string; href: string; icon: string };
@@ -65,7 +65,7 @@ function fallbackHomepageStore(): HomepageStore {
 }
 
 async function readLegacyHomepageStore(): Promise<HomepageStore | null> {
-  if (!process.env.BLOB_READ_WRITE_TOKEN) { if (isDatabaseContentStoreEnabled()) throw new Error("Private Blob access is not configured; refusing to seed defaults over legacy content."); return null; }
+  if (!process.env.BLOB_READ_WRITE_TOKEN) { if (isDatabaseContentStoreEnabled() && !allowDefaultSeedWithoutBlob()) throw new Error("Private Blob access is not configured; refusing to seed defaults over legacy content."); return null; }
   const result = await get(STORE_PATH, { access: "private" });
   if (!result) return null;
   if (result.statusCode !== 200) throw new Error("Unable to read the retained private Blob content (HTTP " + result.statusCode + ").");

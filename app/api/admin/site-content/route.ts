@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { hasAdminPermission } from "../../../../lib/admin-auth";
+import { requireAdmin } from "../../../../lib/admin-auth";
 import { readSiteContent, writeSiteContent, type SiteContent } from "../../../../lib/site-content-cms";
 import { uniqueSlug } from "../../../../lib/slug";
 export const runtime = "nodejs";
@@ -95,9 +95,8 @@ function valid(value: unknown): value is SiteContent {
 }
 
 export async function GET(request: NextRequest) {
-  if (!(await hasAdminPermission(request, "content.read_drafts"))) {
-    return NextResponse.json({ error: "You do not have permission to manage site content." }, { status: 403 });
-  }
+  const auth = await requireAdmin(request, "content.read_drafts", "You do not have permission to manage site content.");
+  if ("response" in auth) return auth.response;
   return NextResponse.json(await readSiteContent(), { headers: { "Cache-Control": "no-store" } });
 }
 
@@ -118,9 +117,8 @@ function fillMissingSlugs(content: SiteContent): SiteContent {
 }
 
 export async function PUT(request: NextRequest) {
-  if (!(await hasAdminPermission(request, "content.publish"))) {
-    return NextResponse.json({ error: "You do not have permission to publish site content." }, { status: 403 });
-  }
+  const auth = await requireAdmin(request, "content.publish", "You do not have permission to publish site content.");
+  if ("response" in auth) return auth.response;
   try {
     const submitted = await request.json();
     const content = submitted && typeof submitted === "object" && Array.isArray((submitted as SiteContent).events) && Array.isArray((submitted as SiteContent).news) ? fillMissingSlugs(submitted as SiteContent) : submitted;

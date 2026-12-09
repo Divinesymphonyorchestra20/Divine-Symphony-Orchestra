@@ -1,94 +1,201 @@
-import { createHash, createHmac, randomBytes, scrypt as scryptCallback, timingSafeEqual } from "node:crypto";
-import { promisify } from "node:util";
-import type { NextRequest } from "next/server";
-import { queryDatabase } from "../db/client";
+import "server-only";
+import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import type { NextRequest, NextResponse } from "next/server";
+import { isDatabaseConfigured, queryDatabase } from "../db/client";
+import { hashPassword, verifyPassword } from "./password";
+import { jsonError } from "./request";
 
-const scrypt = promisify(scryptCallback);
-const COOKIE_NAME = "dso_admin_session";
+// ── Session policy ───────────────────────────────────────────────────────────
+/** Absolute lifetime: a session ends 8 hours after sign-in, however active. */
 export const adminSessionSeconds = 60 * 60 * 8;
-export type AdminIdentity = { id: string; email: string; fullName: string; roles: string[] };
+/** Idle timeout: a session unused for 2 hours is no longer accepted. */
+const IDLE_TIMEOUT = "2 hours";
+/** last_seen_at is refreshed at most this often, to avoid a write on every request. */
+const TOUCH_INTERVAL = "5 minutes";
 
-export function adminCookieName() { return COOKIE_NAME; }
-function signLegacy(value: string) { return createHmac("sha256", process.env.DSO_SESSION_SECRET || "").update(value).digest("base64url"); }
-export function createLegacyAdminSession() {
-  const payload = Buffer.from(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + adminSessionSeconds })).toString("base64url");
-  return payload + "." + signLegacy(payload);
+export type AdminIdentity = {
+  /** Database user id, or null for the legacy and local-development identities. */
+  id: string | null;
+  email: string;
+  fullName: string;
+  roles: string[];
+  permissions: string[];
+  kind: "account" | "legacy" | "local-dev";
+};
+
+const secureCookies = () => process.env.NODE_ENV === "production";
+
+/**
+ * In production the cookie uses the __Host- prefix: the browser then refuses it
+ * unless it is Secure, host-only and Path=/, which blocks subdomain cookie injection.
+ */
+export function adminCookieName() {
+  return secureCookies() ? "__Host-dso_admin_session" : "dso_admin_session";
 }
+
+export function adminCookieOptions(maxAge = adminSessionSeconds) {
+  return { httpOnly: true, secure: secureCookies(), sameSite: "strict" as const, path: "/", maxAge, priority: "high" as const };
+}
+
+/** Clear the current cookie and the pre-December-2026 cookie name. */
+export function clearAdminCookies(response: NextResponse) {
+  response.cookies.set(adminCookieName(), "", adminCookieOptions(0));
+  if (adminCookieName() !== "dso_admin_session") {
+    response.cookies.set("dso_admin_session", "", { httpOnly: true, secure: secureCookies(), sameSite: "strict", path: "/", maxAge: 0 });
+  }
+}
+
+const hashToken = (token: string) => createHash("sha256").update(token).digest("hex");
+
+/** Constant-time comparison that does not leak the length of either value. */
+function safeEqual(left: string, right: string) {
+  const a = createHash("sha256").update(left).digest();
+  const b = createHash("sha256").update(right).digest();
+  return timingSafeEqual(a, b) && left.length === right.length;
+}
+
+// ── Local-development bypass (opt-in, never deployable) ─────────────────────
+let devBypassWarned = false;
+/**
+ * Lets a developer use the admin without signing in. Requires all of:
+ * `next dev`, not running on Vercel (Production or Preview), and DSO_DEV_OPEN_ADMIN=true.
+ */
+export function isLocalDevBypassEnabled(env: NodeJS.ProcessEnv = process.env) {
+  const enabled = env.NODE_ENV === "development" && !env.VERCEL && !env.VERCEL_ENV && env.DSO_DEV_OPEN_ADMIN === "true";
+  if (enabled && !devBypassWarned && env === process.env) {
+    console.warn("SECURITY: DSO_DEV_OPEN_ADMIN is on. Every admin route is open on this machine.");
+    devBypassWarned = true;
+  }
+  return enabled;
+}
+
+const localDevIdentity: AdminIdentity = {
+  id: null, email: "local-dev@dso.test", fullName: "Local Development Administrator", roles: ["owner"], permissions: [], kind: "local-dev",
+};
+
+// ── Legacy single-password sessions (only while no database is configured) ──
+function legacySecret() {
+  const secret = process.env.DSO_SESSION_SECRET || "";
+  return secret.length >= 32 ? secret : null;
+}
+
+export function isLegacyPasswordModeEnabled() {
+  return !isDatabaseConfigured() && Boolean(legacySecret() && process.env.DSO_ADMIN_PASSWORD);
+}
+
+function signLegacy(value: string, secret: string) {
+  return createHmac("sha256", secret).update(value).digest("base64url");
+}
+
+export function createLegacyAdminSession() {
+  const secret = legacySecret();
+  if (!secret) throw new Error("DSO_SESSION_SECRET must be at least 32 characters.");
+  const payload = Buffer.from(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + adminSessionSeconds })).toString("base64url");
+  return payload + "." + signLegacy(payload, secret);
+}
+
 function verifyLegacyAdminSession(token: string) {
-  if (!process.env.DSO_SESSION_SECRET || !process.env.DSO_ADMIN_PASSWORD) return false;
-  const [payload, signature] = token.split(".");
-  if (!payload || !signature || !safeEqual(signature, signLegacy(payload))) return false;
+  const secret = legacySecret();
+  if (!isLegacyPasswordModeEnabled() || !secret) return false;
+  const [payload, signature, extra] = token.split(".");
+  if (!payload || !signature || extra !== undefined || !safeEqual(signature, signLegacy(payload, secret))) return false;
   try {
     const data = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as { exp: number };
     return Number.isFinite(data.exp) && data.exp > Math.floor(Date.now() / 1000);
-  } catch { return false; }
+  } catch {
+    return false;
+  }
 }
-const hashToken = (token: string) => createHash("sha256").update(token).digest("hex");
-const safeEqual = (left: string, right: string) => {
-  const a = Buffer.from(left); const b = Buffer.from(right);
-  return a.length === b.length && timingSafeEqual(a, b);
+
+export function verifyLegacyPassword(password: string) {
+  const expected = process.env.DSO_ADMIN_PASSWORD;
+  return Boolean(isLegacyPasswordModeEnabled() && expected && safeEqual(password, expected));
+}
+
+const legacyIdentity: AdminIdentity = {
+  id: null, email: "configured-admin@dso.local", fullName: "DSO Administrator", roles: ["owner"], permissions: [], kind: "legacy",
 };
 
-export async function hashAdminPassword(password: string) {
-  const salt = randomBytes(16);
-  const derived = await scrypt(password, salt, 64) as Buffer;
-  return "scrypt:" + salt.toString("base64url") + ":" + derived.toString("base64url");
-}
-export async function verifyAdminPassword(password: string, encoded: string) {
-  const [scheme, saltText, hashText] = encoded.split(":");
-  if (scheme !== "scrypt" || !saltText || !hashText) return false;
-  try {
-    const expected = Buffer.from(hashText, "base64url");
-    const actual = await scrypt(password, Buffer.from(saltText, "base64url"), expected.length) as Buffer;
-    return expected.length === actual.length && timingSafeEqual(expected, actual);
-  } catch { return false; }
-}
+// ── Passwords ────────────────────────────────────────────────────────────────
+export const hashAdminPassword = hashPassword;
+export const verifyAdminPassword = verifyPassword;
 
+// ── Database sessions ────────────────────────────────────────────────────────
 export async function createAdminSession(userId: string) {
   const token = randomBytes(32).toString("base64url");
   await queryDatabase(
-    "INSERT INTO public.admin_sessions (user_id, token_hash, expires_at) VALUES ($1, $2, now() + interval '8 hours')",
-    [userId, hashToken(token)]
+    "INSERT INTO public.admin_sessions (user_id, token_hash, expires_at) VALUES ($1, $2, now() + make_interval(secs => $3))",
+    [userId, hashToken(token), adminSessionSeconds],
   );
-  await queryDatabase("UPDATE public.admin_users SET last_login_at=now(), updated_at=now() WHERE id=$1", [userId]);
+  await queryDatabase("UPDATE public.admin_users SET last_login_at = now(), updated_at = now() WHERE id = $1", [userId]);
+  // Housekeeping; harmless if migration 0004 is not applied yet.
+  if (Math.random() < 0.1) void queryDatabase("SELECT public.dso_purge_security_records()").catch(() => undefined);
   return token;
 }
 
-const temporaryOpenAdmin: AdminIdentity = {
-  id: "temporary-open-admin",
-  email: "open-admin@dso.local",
-  fullName: "Temporary DSO Administrator",
-  roles: ["owner"],
-};
-const temporaryOpenAdminEnabled =
-  process.env.NODE_ENV !== "production" || process.env.VERCEL_ENV === "preview";
+type SessionRow = { session_id: string; id: string; email: string; full_name: string; stale: boolean; roles: string[]; permissions: string[] };
 
 async function readDatabaseIdentity(token: string): Promise<AdminIdentity | null> {
-  const result = await queryDatabase<{ id: string; email: string; full_name: string; role_key: string | null }>(
-    [
-      "SELECT u.id, u.email, u.full_name, r.key AS role_key",
-      "FROM public.admin_sessions s",
-      "JOIN public.admin_users u ON u.id = s.user_id",
-      "LEFT JOIN public.user_roles ur ON ur.user_id = u.id",
-      "LEFT JOIN public.roles r ON r.id = ur.role_id",
-      "WHERE s.token_hash = $1 AND s.expires_at > now() AND s.revoked_at IS NULL AND u.status = 'active'"
-    ].join(" "),
-    [hashToken(token)]
+  const result = await queryDatabase<SessionRow>(
+    `SELECT s.id AS session_id, u.id, u.email, u.full_name,
+            s.last_seen_at < now() - interval '${TOUCH_INTERVAL}' AS stale,
+            COALESCE(array_agg(DISTINCT r.key) FILTER (WHERE r.key IS NOT NULL), '{}') AS roles,
+            COALESCE(array_agg(DISTINCT p.key) FILTER (WHERE p.key IS NOT NULL), '{}') AS permissions
+     FROM public.admin_sessions s
+     JOIN public.admin_users u ON u.id = s.user_id
+     LEFT JOIN public.user_roles ur ON ur.user_id = u.id
+     LEFT JOIN public.roles r ON r.id = ur.role_id
+     LEFT JOIN public.role_permissions rp ON rp.role_id = r.id
+     LEFT JOIN public.permissions p ON p.id = rp.permission_id
+     WHERE s.token_hash = $1
+       AND s.expires_at > now()
+       AND s.revoked_at IS NULL
+       AND s.last_seen_at > now() - interval '${IDLE_TIMEOUT}'
+       AND u.status = 'active'
+     GROUP BY s.id, u.id`,
+    [hashToken(token)],
   );
   const row = result.rows[0];
   if (!row) return null;
-  return { id: row.id, email: row.email, fullName: row.full_name, roles: result.rows.map(item => item.role_key).filter((role): role is string => Boolean(role)) };
+  if (row.stale) {
+    void queryDatabase("UPDATE public.admin_sessions SET last_seen_at = now() WHERE id = $1", [row.session_id]).catch(() => undefined);
+  }
+  return { id: row.id, email: row.email, fullName: row.full_name, roles: row.roles, permissions: row.permissions, kind: "account" };
 }
 
-export async function getAdminSession(request: NextRequest): Promise<AdminIdentity | null> {
-  if (temporaryOpenAdminEnabled) return temporaryOpenAdmin;
-  const token = request.cookies.get(COOKIE_NAME)?.value;
+function sessionToken(request: NextRequest) {
+  const token = request.cookies.get(adminCookieName())?.value;
+  // Tokens are 43 base64url characters; legacy tokens are a little longer. Reject anything odd early.
+  return token && token.length <= 512 ? token : null;
+}
+
+// One lookup per request, however many checks a route performs.
+const identityCache = new WeakMap<NextRequest, Promise<AdminIdentity | null>>();
+
+async function resolveIdentity(request: NextRequest): Promise<AdminIdentity | null> {
+  if (isLocalDevBypassEnabled()) return localDevIdentity;
+  const token = sessionToken(request);
   if (!token) return null;
-  if (verifyLegacyAdminSession(token)) return {
-    id: "legacy-admin", email: "configured-admin@dso.local", fullName: "DSO Administrator", roles: ["owner"]
-  };
-  if (!process.env.DATABASE_URL && !process.env.POSTGRES_URL) return null;
-  try { return await readDatabaseIdentity(token); } catch { return null; }
+  if (!isDatabaseConfigured()) return verifyLegacyAdminSession(token) ? legacyIdentity : null;
+  try {
+    return await readDatabaseIdentity(token);
+  } catch (error) {
+    console.error("Administrator session lookup failed", { code: (error as { code?: string }).code ?? "unknown" });
+    return null;
+  }
+}
+
+export function getAdminSession(request: NextRequest): Promise<AdminIdentity | null> {
+  let pending = identityCache.get(request);
+  if (!pending) {
+    pending = resolveIdentity(request);
+    identityCache.set(request, pending);
+  }
+  return pending;
+}
+
+export function identityHasPermission(identity: AdminIdentity, permission: string) {
+  return identity.roles.includes("owner") || identity.permissions.includes(permission);
 }
 
 export async function verifyAdminSession(request: NextRequest): Promise<boolean> {
@@ -96,38 +203,41 @@ export async function verifyAdminSession(request: NextRequest): Promise<boolean>
 }
 
 export async function hasAdminPermission(request: NextRequest, permission: string): Promise<boolean> {
-  if (temporaryOpenAdminEnabled) return true;
-  const token = request.cookies.get(COOKIE_NAME)?.value;
-  if (!token) return false;
-  if (verifyLegacyAdminSession(token)) return true;
-  if (!process.env.DATABASE_URL && !process.env.POSTGRES_URL) return false;
-  try {
-    const result = await queryDatabase<{ allowed: boolean }>(
-      [
-        "SELECT EXISTS (",
-        "SELECT 1 FROM public.admin_sessions s",
-        "JOIN public.admin_users u ON u.id = s.user_id",
-        "JOIN public.user_roles ur ON ur.user_id = u.id",
-        "JOIN public.roles r ON r.id = ur.role_id",
-        "JOIN public.role_permissions rp ON rp.role_id = r.id",
-        "JOIN public.permissions p ON p.id = rp.permission_id",
-        "WHERE s.token_hash = $1 AND s.expires_at > now() AND s.revoked_at IS NULL",
-        "AND u.status = 'active' AND (r.key = 'owner' OR p.key = $2)",
-        ") AS allowed"
-      ].join(" "),
-      [hashToken(token), permission]
-    );
-    return result.rows[0]?.allowed === true;
-  } catch { return false; }
+  const identity = await getAdminSession(request);
+  return Boolean(identity && identityHasPermission(identity, permission));
+}
+
+/**
+ * Route guard. Returns the identity, or a ready 401 (not signed in) / 403 (signed in, not allowed) response.
+ *
+ *   const auth = await requireAdmin(request, "content.publish");
+ *   if ("response" in auth) return auth.response;
+ */
+export async function requireAdmin(
+  request: NextRequest,
+  permission: string,
+  message = "You do not have permission to perform this action.",
+): Promise<{ identity: AdminIdentity; actorId: string | null } | { response: NextResponse }> {
+  const identity = await getAdminSession(request);
+  if (!identity) return { response: jsonError("Sign in with an authorised administrator account.", 401) };
+  if (!identityHasPermission(identity, permission)) return { response: jsonError(message, 403) };
+  return { identity, actorId: identity.kind === "account" ? identity.id : null };
 }
 
 export async function revokeAdminSession(request: NextRequest) {
-  const token = request.cookies.get(COOKIE_NAME)?.value;
-  if (!token || verifyLegacyAdminSession(token) || (!process.env.DATABASE_URL && !process.env.POSTGRES_URL)) return;
-  await queryDatabase("UPDATE public.admin_sessions SET revoked_at=now() WHERE token_hash=$1 AND revoked_at IS NULL", [hashToken(token)]);
+  const token = sessionToken(request);
+  if (!token || !isDatabaseConfigured()) return;
+  await queryDatabase("UPDATE public.admin_sessions SET revoked_at = now() WHERE token_hash = $1 AND revoked_at IS NULL", [hashToken(token)]);
+}
+
+// ── Owner activation ─────────────────────────────────────────────────────────
+export function ownerEmail() {
+  return (process.env.DSO_OWNER_EMAIL || "info.divinesymphonyorchestra@gmail.com").trim().toLowerCase();
 }
 
 export function verifyOwnerSetupToken(token: string) {
   const expected = process.env.DSO_OWNER_SETUP_TOKEN;
-  return Boolean(expected && token && safeEqual(token, expected));
+  // Short tokens are guessable; refuse to run activation with one.
+  if (!expected || expected.length < 32 || !token || token.length > 512) return false;
+  return safeEqual(token, expected);
 }

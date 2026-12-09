@@ -29,6 +29,13 @@
       "when": 1794992859142,
       "tag": "0003_people_leadership_musical_roles",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1796860800000,
+      "tag": "0004_security_hardening",
+      "breakpoints": true
     }
   ]
 }

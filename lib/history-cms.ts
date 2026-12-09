@@ -1,5 +1,5 @@
 import { get, put } from "@vercel/blob";
-import { isDatabaseContentStoreEnabled, readContentStoreWithLegacyImport, writeDatabaseContentStore } from "./content-store";
+import { allowDefaultSeedWithoutBlob, isDatabaseContentStoreEnabled, readContentStoreWithLegacyImport, writeDatabaseContentStore } from "./content-store";
 import { syncContentMediaUsage } from "./media-store";
 
 export type PageKey = "history" | "founding-members" | "milestones" | "about" | "music" | "events" | "people" | "gallery" | "contact" | "our-heritage" | "our-story" | "our-legacy" | "orchestra" | "meet-the-members";
@@ -44,7 +44,7 @@ export const defaultHistoryContent: HistoryContent = {
 };
 
 async function readLegacyHistoryContent(): Promise<HistoryContent | null> {
-  if (!process.env.BLOB_READ_WRITE_TOKEN) { if (isDatabaseContentStoreEnabled()) throw new Error("Private Blob access is not configured; refusing to seed defaults over legacy content."); return null; }
+  if (!process.env.BLOB_READ_WRITE_TOKEN) { if (isDatabaseContentStoreEnabled() && !allowDefaultSeedWithoutBlob()) throw new Error("Private Blob access is not configured; refusing to seed defaults over legacy content."); return null; }
   const result = await get(CMS_PATH, { access: "private" });
   if (!result) return null;
   if (result.statusCode !== 200) throw new Error("Unable to read the retained private Blob content (HTTP " + result.statusCode + ").");

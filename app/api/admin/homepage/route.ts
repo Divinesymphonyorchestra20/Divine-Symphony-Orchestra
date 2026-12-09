@@ -1,17 +1,19 @@
 import { NextRequest, NextResponse } from "next/server";
-import {hasAdminPermission, verifyAdminSession} from "../../../../lib/admin-auth";
+import { requireAdmin } from "../../../../lib/admin-auth";
 import { readHomepageStore, writeHomepageStore, type HomepageStore } from "../../../../lib/homepage-cms";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 export async function GET(request: NextRequest) {
-  if (!(await hasAdminPermission(request, "content.read_drafts"))) return NextResponse.json({ error: "You do not have permission to edit the homepage." }, { status: (await verifyAdminSession(request)) ? 403 : 401 });
+  const auth = await requireAdmin(request, "content.read_drafts", "You do not have permission to edit the homepage.");
+  if ("response" in auth) return auth.response;
   return NextResponse.json(await readHomepageStore(), { headers: { "Cache-Control": "no-store" } });
 }
 
 export async function PUT(request: NextRequest) {
-  if (!(await hasAdminPermission(request, "content.publish"))) return NextResponse.json({ error: "You do not have permission to publish homepage changes." }, { status: (await verifyAdminSession(request)) ? 403 : 401 });
+  const auth = await requireAdmin(request, "content.publish", "You do not have permission to publish homepage changes.");
+  if ("response" in auth) return auth.response;
   const body = await request.json().catch(() => null) as { action?: string; content?: HomepageStore["draft"] } | null;
   if (!body || !body.content || body.content.version !== 1 || !Array.isArray(body.content.sections) || !Array.isArray(body.content.links) || !body.content.hero || !body.content.feature || !body.content.theme || !body.content.news) {
     return NextResponse.json({ error: "The submitted homepage content is not valid." }, { status: 400 });

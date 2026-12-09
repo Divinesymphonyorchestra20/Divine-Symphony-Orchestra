@@ -45,11 +45,16 @@ export const adminUsers = pgTable("admin_users", {
   passwordHash: text("password_hash"),
   status: varchar("status", { length: 24 }).notNull().default("invited"),
   lastLoginAt: timestamp("last_login_at", { withTimezone: true }),
+  failedLoginCount: integer("failed_login_count").notNull().default(0),
+  lockedUntil: timestamp("locked_until", { withTimezone: true }),
+  passwordChangedAt: timestamp("password_changed_at", { withTimezone: true }),
   createdAt: createdAt(),
   updatedAt: updatedAt(),
 }, (table) => [
   uniqueIndex("admin_users_email_uq").on(sql`lower(${table.email})`),
   index("admin_users_status_idx").on(table.status),
+  check("admin_users_status_check", sql`${table.status} IN ('invited', 'active', 'suspended', 'disabled')`),
+  check("admin_users_failed_login_count_check", sql`${table.failedLoginCount} >= 0`),
 ]);
 
 export const userRoles = pgTable("user_roles", {
@@ -57,7 +62,11 @@ export const userRoles = pgTable("user_roles", {
   roleId: uuid("role_id").notNull().references(() => roles.id, { onDelete: "restrict" }),
   assignedBy: uuid("assigned_by").references(() => adminUsers.id, { onDelete: "set null" }),
   assignedAt: createdAt(),
-}, (table) => [primaryKey({ columns: [table.userId, table.roleId] })]);
+}, (table) => [
+  primaryKey({ columns: [table.userId, table.roleId] }),
+  index("user_roles_role_idx").on(table.roleId),
+  index("user_roles_assigned_by_idx").on(table.assignedBy),
+]);
 
 export const adminSessions = pgTable("admin_sessions", {
   id: uuid("id").defaultRandom().primaryKey(),
@@ -70,6 +79,8 @@ export const adminSessions = pgTable("admin_sessions", {
 }, (table) => [
   index("admin_sessions_user_idx").on(table.userId),
   index("admin_sessions_expiry_idx").on(table.expiresAt),
+  index("admin_sessions_revoked_idx").on(table.revokedAt).where(sql`${table.revokedAt} IS NOT NULL`),
+  check("admin_sessions_expiry_check", sql`${table.expiresAt} > ${table.createdAt}`),
 ]);
 
 export const contentEntries = pgTable("content_entries", {
@@ -90,6 +101,9 @@ export const contentEntries = pgTable("content_entries", {
   index("content_entries_type_status_idx").on(table.contentType, table.status),
   index("content_entries_sort_idx").on(table.contentType, table.sortOrder),
   uniqueIndex("content_entries_type_slug_uq").on(table.contentType, table.slug).where(sql`${table.slug} IS NOT NULL`),
+  index("content_entries_created_by_idx").on(table.createdBy),
+  index("content_entries_updated_by_idx").on(table.updatedBy),
+  check("content_entries_status_check", sql`${table.status} IN ('draft', 'published', 'unpublished', 'archived', 'submitted', 'reviewing', 'contacted', 'closed')`),
 ]);
 
 export const contentRevisions = pgTable("content_revisions", {
@@ -105,6 +119,7 @@ export const contentRevisions = pgTable("content_revisions", {
 }, (table) => [
   uniqueIndex("content_revisions_entry_number_uq").on(table.contentEntryId, table.revisionNumber),
   index("content_revisions_created_idx").on(table.contentEntryId, table.createdAt),
+  index("content_revisions_created_by_idx").on(table.createdBy),
 ]);
 
 export const mediaAssets = pgTable("media_assets", {
@@ -128,6 +143,7 @@ export const mediaAssets = pgTable("media_assets", {
   index("media_assets_status_idx").on(table.status),
   index("media_assets_uploaded_idx").on(table.uploadedBy),
   check("media_assets_permission_status_check", sql`${table.permissionStatus} IN ('not_recorded', 'pending', 'approved', 'denied', 'not_required')`),
+  check("media_assets_status_check", sql`${table.status} IN ('draft', 'published', 'archived')`),
 ]);
 
 export const peopleInstrumentGroups = pgTable("people_instrument_groups", {
@@ -179,6 +195,7 @@ export const peopleMusicians = pgTable("people_musicians", {
   updatedAt: updatedAt(),
 }, (table) => [
   uniqueIndex("people_musicians_profile_slug_uq").on(table.profileSlug),
+  index("people_musicians_portrait_idx").on(table.portraitMediaId),
   index("people_musicians_status_order_idx").on(table.status, table.displayOrder),
   check("people_musicians_status_check", sql`${table.status} IN ('draft', 'published', 'unpublished', 'archived')`),
   check("people_musicians_review_status_check", sql`NOT ${table.reviewRequired} OR ${table.status} <> 'published'`),
@@ -228,6 +245,7 @@ export const peopleRecordRevisions = pgTable("people_record_revisions", {
 }, (table) => [
   uniqueIndex("people_record_revisions_number_uq").on(table.resource, table.recordId, table.revisionNumber),
   index("people_record_revisions_created_idx").on(table.resource, table.recordId, table.createdAt),
+  index("people_record_revisions_created_by_idx").on(table.createdBy),
   check("people_record_revisions_resource_check", sql`${table.resource} IN ('musicians', 'instrument-groups', 'instruments', 'leadership', 'alumni', 'contributors')`),
   check("people_record_revisions_number_check", sql`${table.revisionNumber} > 0`),
 ]);
@@ -248,6 +266,7 @@ export const peopleAlumni = pgTable("people_alumni", {
   updatedAt: updatedAt(),
 }, (table) => [
   index("people_alumni_status_order_idx").on(table.status, table.displayOrder),
+  index("people_alumni_portrait_idx").on(table.portraitMediaId),
   check("people_alumni_status_check", sql`${table.status} IN ('draft', 'published', 'unpublished', 'archived')`),
 ]);
 
@@ -266,6 +285,7 @@ export const peopleContributors = pgTable("people_contributors", {
   updatedAt: updatedAt(),
 }, (table) => [
   index("people_contributors_status_order_idx").on(table.status, table.displayOrder),
+  index("people_contributors_image_idx").on(table.imageMediaId),
   check("people_contributors_status_check", sql`${table.status} IN ('draft', 'published', 'unpublished', 'archived')`),
   check("people_contributors_type_check", sql`${table.contributorType} IN ('individual', 'organisation')`),
 ]);
@@ -302,7 +322,17 @@ export const siteSettings = pgTable("site_settings", {
   value: jsonb("value").$type<unknown>().notNull(),
   updatedBy: uuid("updated_by").references(() => adminUsers.id, { onDelete: "set null" }),
   updatedAt: updatedAt(),
-});
+}, (table) => [index("site_settings_updated_by_idx").on(table.updatedBy)]);
+
+export const securityRateLimits = pgTable("security_rate_limits", {
+  bucketKey: varchar("bucket_key", { length: 128 }).primaryKey(),
+  windowStartedAt: timestamp("window_started_at", { withTimezone: true }).notNull().defaultNow(),
+  hitCount: integer("hit_count").notNull().default(0),
+  updatedAt: updatedAt(),
+}, (table) => [
+  index("security_rate_limits_updated_idx").on(table.updatedAt),
+  check("security_rate_limits_hit_count_check", sql`${table.hitCount} >= 0`),
+]);
 
 export const schema = {
   roles,
@@ -325,4 +355,5 @@ export const schema = {
   peopleContributors,
   auditEvents,
   siteSettings,
+  securityRateLimits,
 };

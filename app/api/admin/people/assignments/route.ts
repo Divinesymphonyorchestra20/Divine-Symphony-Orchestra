@@ -25,7 +25,8 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "Provide a musician and instrument ID." }, { status: 400 });
     }
     const identity = await getAdminSession(request);
-    await assignMusicianInstrument(value.musicianId, value.instrumentId, identity?.id ?? null);
+    const actorId = identity?.kind === "account" ? identity.id : null;
+    await assignMusicianInstrument(value.musicianId, value.instrumentId, actorId);
     return NextResponse.json({ ok: true });
   } catch (error) {
     if (error instanceof PeopleCmsError) return NextResponse.json({ error: error.message }, { status: error.status });
@@ -42,7 +43,8 @@ export async function DELETE(request: NextRequest) {
   const instrumentId = params.get("instrumentId") || "";
   try {
     const identity = await getAdminSession(request);
-    await removeMusicianInstrument(musicianId, instrumentId, identity?.id ?? null);
+    const actorId = identity?.kind === "account" ? identity.id : null;
+    await removeMusicianInstrument(musicianId, instrumentId, actorId);
     return NextResponse.json({ ok: true });
   } catch (error) {
     if (error instanceof PeopleCmsError) return NextResponse.json({ error: error.message }, { status: error.status });

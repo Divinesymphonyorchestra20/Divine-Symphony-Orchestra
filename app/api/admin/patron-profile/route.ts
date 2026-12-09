@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { hasAdminPermission } from "../../../../lib/admin-auth";
+import { requireAdmin } from "../../../../lib/admin-auth";
 import { readPatronStore, writePatronStore, type PatronPage, type PatronStore } from "../../../../lib/patron-cms";
 
 export const runtime = "nodejs";
@@ -25,7 +25,8 @@ function valid(page: PatronPage): boolean {
 }
 
 export async function GET(request: NextRequest) {
-  if (!(await hasAdminPermission(request, "content.read_drafts"))) return NextResponse.json({ error: "Sign in with an authorised administrator account to edit this biography." }, { status: 401 });
+  const auth = await requireAdmin(request, "content.read_drafts", "Sign in with an authorised administrator account to edit this biography.");
+  if ("response" in auth) return auth.response;
   return NextResponse.json(await readPatronStore(), { headers: { "Cache-Control": "no-store" } });
 }
 
@@ -35,7 +36,8 @@ export async function PUT(request: NextRequest) {
     return NextResponse.json({ error: "The biography content is incomplete or exceeds the allowed limits." }, { status: 400 });
   }
   const permission = body.action === "publish" ? "content.publish" : "content.edit";
-  if (!(await hasAdminPermission(request, permission))) return NextResponse.json({ error: body.action === "publish" ? "Your administrator account cannot publish this biography." : "Your administrator account cannot edit this biography." }, { status: (await hasAdminPermission(request, "content.read_drafts")) ? 403 : 401 });
+  const auth = await requireAdmin(request, permission, body.action === "publish" ? "Your administrator account cannot publish this biography." : "Your administrator account cannot edit this biography.");
+  if ("response" in auth) return auth.response;
   const current = await readPatronStore();
   const next: PatronStore = {
     ...current,

@@ -9,10 +9,21 @@ type ContentStoreInput<T> = {
   publish?: boolean;
   actorId?: string | null;
   changeNote?: string;
+  /** Seed only: do nothing if another request created the record first. */
+  onlyIfMissing?: boolean;
 };
 
 export function isDatabaseContentStoreEnabled() {
   return process.env.DSO_CMS_BACKEND === "postgres";
+}
+
+/**
+ * A fresh local database has no Blob store to import from. Seeding the
+ * source-controlled defaults is allowed only off Vercel and only when asked for,
+ * so a deployment with a missing Blob token can never overwrite real content.
+ */
+export function allowDefaultSeedWithoutBlob() {
+  return process.env.DSO_CMS_ALLOW_DEFAULT_SEED === "true" && !process.env.VERCEL && !process.env.VERCEL_ENV;
 }
 
 export async function readDatabaseContentStore<T>(contentType: string, slug: string): Promise<T | null> {
@@ -23,14 +34,15 @@ export async function readDatabaseContentStore<T>(contentType: string, slug: str
   return result.rows[0]?.payload ?? null;
 }
 
-export async function writeDatabaseContentStore<T>(input: ContentStoreInput<T>): Promise<void> {
+export async function writeDatabaseContentStore<T>(input: ContentStoreInput<T>): Promise<boolean> {
   const publish = input.publish ?? false;
   const actorId = input.actorId ?? null;
-  await withDatabaseTransaction(async (client) => {
+  return withDatabaseTransaction(async (client) => {
     let entry = await client.query<{ id: string; status: string }>(
       "SELECT id, status FROM public.content_entries WHERE content_type = $1 AND slug = $2 FOR UPDATE",
       [input.contentType, input.slug],
     );
+    if (entry.rows[0] && input.onlyIfMissing) return false;
 
     if (!entry.rows[0]) {
       entry = await client.query<{ id: string; status: string }>(
@@ -42,6 +54,8 @@ export async function writeDatabaseContentStore<T>(input: ContentStoreInput<T>):
         [input.contentType, input.slug, input.title, publish ? "published" : "draft", JSON.stringify(input.payload), actorId],
       );
       if (!entry.rows[0]) {
+        // A concurrent request inserted it first.
+        if (input.onlyIfMissing) return false;
         entry = await client.query<{ id: string; status: string }>(
           "SELECT id, status FROM public.content_entries WHERE content_type = $1 AND slug = $2 FOR UPDATE",
           [input.contentType, input.slug],
@@ -88,6 +102,7 @@ export async function writeDatabaseContentStore<T>(input: ContentStoreInput<T>):
       [actorId, publish ? "content.published" : "content.draft_saved", input.contentType, input.slug,
        JSON.stringify({ revisionNumber: nextRevision, changeNote: input.changeNote ?? null })],
     );
+    return true;
   });
 }
 
@@ -119,6 +134,7 @@ export async function readContentStoreWithLegacyImport<T>(input: {
     title: input.title,
     payload,
     publish: true,
+    onlyIfMissing: true,
     changeNote: legacy
       ? "Initial import from the retained private Vercel Blob record"
       : "Initial seed from the source-controlled DSO content defaults",

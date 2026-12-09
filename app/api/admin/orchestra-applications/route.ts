@@ -1,11 +1,12 @@
 import { NextRequest,NextResponse } from "next/server";
-import { getAdminSession,hasAdminPermission } from "../../../../lib/admin-auth";
+import { requireAdmin } from "../../../../lib/admin-auth";
 import { queryDatabase,withDatabaseTransaction } from "../../../../db/client";
 export const runtime="nodejs";
 export const dynamic="force-dynamic";
 const statuses=["submitted","reviewing","contacted","closed"] as const;
 export async function GET(request:NextRequest){
-  if(!(await hasAdminPermission(request,"content.read_drafts")))return NextResponse.json({error:"You do not have permission to view musician applications."},{status:403});
+  const auth = await requireAdmin(request, "content.read_drafts", "You do not have permission to view musician applications.");
+  if ("response" in auth) return auth.response;
   try{
     const result=await queryDatabase<{id:string;title:string;status:string;payload:Record<string,unknown>;created_at:Date;updated_at:Date}>(
       "SELECT id,title,status,payload,created_at,updated_at FROM public.content_entries WHERE content_type='orchestra_application' ORDER BY created_at DESC LIMIT 500"
@@ -14,12 +15,12 @@ export async function GET(request:NextRequest){
   }catch(error){console.error("Could not load orchestra applications",error);return NextResponse.json({error:"The application records could not be loaded."},{status:503});}
 }
 export async function PATCH(request:NextRequest){
-  if(!(await hasAdminPermission(request,"content.edit")))return NextResponse.json({error:"You do not have permission to update application status."},{status:403});
+  const auth = await requireAdmin(request, "content.edit", "You do not have permission to update application status.");
+  if ("response" in auth) return auth.response;
   const body=await request.json().catch(()=>null);
-  if(!body||typeof body.id!=="string"||!(statuses as readonly string[]).includes(body.status))return NextResponse.json({error:"Choose a valid application and status."},{status:400});
+  if(!body||typeof body.id!=="string"||!/^[0-9a-f-]{36}$/i.test(body.id)||!(statuses as readonly string[]).includes(body.status))return NextResponse.json({error:"Choose a valid application and status."},{status:400});
   try{
-    const admin=await getAdminSession(request);
-    const actorId=admin?.id&&admin.id!=="temporary-open-admin"&&admin.id!=="legacy-admin"?admin.id:null;
+    const actorId=auth.actorId;
     const found=await withDatabaseTransaction(async client=>{
       const result=await client.query<{id:string}>(
         "UPDATE public.content_entries SET status=$2,updated_at=now(),updated_by=$3 WHERE id=$1 AND content_type='orchestra_application' RETURNING id",

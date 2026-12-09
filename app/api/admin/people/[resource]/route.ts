@@ -63,8 +63,9 @@ async function write(request: NextRequest, resource: PeopleResource, id: string 
   const denied = await forbidden(request, permission);
   if (denied) return denied;
   const identity = await getAdminSession(request);
+  const actorId = identity?.kind === "account" ? identity.id : null;
   try {
-    const savedId = await savePeopleRecord(resource, id, body, identity?.id ?? null);
+    const savedId = await savePeopleRecord(resource, id, body, actorId);
     return NextResponse.json({ ok: true, id: savedId });
   } catch (error) {
     return failure(error);

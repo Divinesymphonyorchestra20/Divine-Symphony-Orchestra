@@ -1,5 +1,5 @@
 import { get, put } from "@vercel/blob";
-import { isDatabaseContentStoreEnabled, readContentStoreWithLegacyImport, writeDatabaseContentStore } from "./content-store";
+import { allowDefaultSeedWithoutBlob, isDatabaseContentStoreEnabled, readContentStoreWithLegacyImport, writeDatabaseContentStore } from "./content-store";
 import { mediaBlobPathFromUrl, syncContentMediaUsage } from "./media-store";
 export type ManagedEvent={id:string;title:string;slug:string;status:"draft"|"published"|"archived";startAt:string;endAt:string;venue:string;address?:string;description:string;programme:string;image:string;imageAlt:string;registrationUrl:string;featured:boolean;category?:string;timezone?:string;admission?:string;performers?:string;conductor?:string;archiveSummary?:string;planningMonth?:string;scheduleText?:string;dateStatus?:"provisional"|"confirmed"};
 export type ManagedNews={id:string;title:string;slug:string;status:"draft"|"published"|"archived";publishedAt:string;summary:string;body:string;image:string;imageAlt:string;author:string;sourceUrl:string};
@@ -53,7 +53,7 @@ function siteContentMediaReferences(content: SiteContent) {
 }
 
 async function readLegacySiteContent(): Promise<SiteContent | null> {
-  if (!process.env.BLOB_READ_WRITE_TOKEN) { if (isDatabaseContentStoreEnabled()) throw new Error("Private Blob access is not configured; refusing to seed defaults over legacy content."); return null; }
+  if (!process.env.BLOB_READ_WRITE_TOKEN) { if (isDatabaseContentStoreEnabled() && !allowDefaultSeedWithoutBlob()) throw new Error("Private Blob access is not configured; refusing to seed defaults over legacy content."); return null; }
   const result = await get(path, { access: "private" });
   if (!result) return null;
   if (result.statusCode !== 200) throw new Error("Unable to read the retained private Blob content (HTTP " + result.statusCode + ").");

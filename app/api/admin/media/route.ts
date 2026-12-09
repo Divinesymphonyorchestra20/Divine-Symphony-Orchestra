@@ -1,61 +1,91 @@
 import { NextRequest, NextResponse } from "next/server";
 import { put } from "@vercel/blob";
 import { randomUUID } from "node:crypto";
-import { hasAdminPermission } from "../../../../lib/admin-auth";
+import { requireAdmin } from "../../../../lib/admin-auth";
 import { isDatabaseContentStoreEnabled } from "../../../../lib/content-store";
 import { queryDatabase } from "../../../../db/client";
 import { upsertBlobMediaAsset } from "../../../../lib/blob-media-library";
+import { detectImageType } from "../../../../lib/image-signature";
+import { consumeRateLimit, rateLimits, tooManyRequestsHeaders } from "../../../../lib/rate-limit";
+import { jsonError } from "../../../../lib/request";
 
 export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
 
-const allowedTypes = new Set(["image/jpeg", "image/png", "image/webp", "image/gif"]);
+const MAX_BYTES = 12 * 1024 * 1024;
+const EXTENSIONS: Record<string, string> = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "image/gif": "gif" };
 
 export async function POST(request: NextRequest) {
-  if (!(await hasAdminPermission(request, "media.upload")) ) return NextResponse.json({ error: "Sign in before uploading media." }, { status: 401 });
-  if (!process.env.BLOB_READ_WRITE_TOKEN) return NextResponse.json({ error: "DSO private media storage is not connected." }, { status: 503 });
-  const form = await request.formData();
-  const file = form.get("file");
-  if (!(file instanceof File)) return NextResponse.json({ error: "Choose an image file to upload." }, { status: 400 });
-  if (!allowedTypes.has(file.type)) return NextResponse.json({ error: "Use a JPG, PNG, WebP or GIF image." }, { status: 415 });
-  if (file.size > 12 * 1024 * 1024) return NextResponse.json({ error: "Each image must be 12 MB or smaller." }, { status: 413 });
-  const cleanName = file.name.replace(/[^a-zA-Z0-9._-]/g, "-").slice(-90) || "dso-image";
+  const auth = await requireAdmin(request, "media.upload", "Your administrator account cannot upload media.");
+  if ("response" in auth) return auth.response;
+  if (!process.env.BLOB_READ_WRITE_TOKEN) return jsonError("DSO private media storage is not connected.", 503);
+
+  // Refuse oversized bodies before buffering them (multipart overhead allowance: 64 KB).
+  const declared = Number(request.headers.get("content-length") || 0);
+  if (!declared || declared > MAX_BYTES + 64 * 1024) return jsonError("Each image must be 12 MB or smaller.", 413);
+
+  const limit = await consumeRateLimit(rateLimits.mediaUploadPerAdmin, auth.identity.email).catch(() => null);
+  if (limit && !limit.allowed) return jsonError("Too many uploads in the last hour. Try again later.", 429, tooManyRequestsHeaders(limit));
+
+  let form: FormData;
   try {
-    const blob = await put(`media/${Date.now()}-${cleanName}`, file, {
+    form = await request.formData();
+  } catch {
+    return jsonError("The upload could not be read.", 400);
+  }
+  const file = form.get("file");
+  if (!(file instanceof File)) return jsonError("Choose an image file to upload.", 400);
+  if (file.size > MAX_BYTES) return jsonError("Each image must be 12 MB or smaller.", 413);
+
+  // Trust the bytes, not the browser-supplied type or extension.
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  const contentType = detectImageType(bytes);
+  if (!contentType) return jsonError("Use a JPG, PNG, WebP or GIF image.", 415);
+
+  const baseName = file.name.replace(/\.[^.]*$/, "").replace(/[^a-zA-Z0-9_-]/g, "-").slice(-80) || "dso-image";
+  const cleanName = `${baseName}.${EXTENSIONS[contentType]}`;
+  const originalFilename = file.name.slice(0, 255);
+  const altText = String(form.get("altText") || "").slice(0, 1000);
+  const caption = String(form.get("caption") || "").slice(0, 1000);
+  const credit = String(form.get("credit") || "").slice(0, 500);
+
+  try {
+    const blob = await put(`media/${Date.now()}-${cleanName}`, Buffer.from(bytes), {
       access: "private",
       addRandomSuffix: true,
-      contentType: file.type,
-      cacheControlMaxAge: 31536000
+      contentType,
+      cacheControlMaxAge: 31536000,
     });
     let id: string = randomUUID();
     if (isDatabaseContentStoreEnabled()) {
       const asset = await queryDatabase<{ id: string }>(
         `INSERT INTO public.media_assets
-          (blob_path, original_filename, content_type, byte_size, alt_text, caption, credit, status)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, 'draft')
+          (blob_path, original_filename, content_type, byte_size, alt_text, caption, credit, status, uploaded_by)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, 'draft', $8)
          ON CONFLICT (blob_path) DO UPDATE
          SET original_filename = EXCLUDED.original_filename,
              content_type = EXCLUDED.content_type,
              byte_size = EXCLUDED.byte_size,
              updated_at = now()
          RETURNING id::text`,
-        [blob.pathname, file.name, file.type, file.size,
-          String(form.get("altText") || "").slice(0, 1000),
-          String(form.get("caption") || "").slice(0, 1000),
-          String(form.get("credit") || "").slice(0, 500)],
+        [blob.pathname, originalFilename, contentType, bytes.byteLength, altText, caption, credit, auth.actorId],
       );
       id = asset.rows[0].id;
+      await queryDatabase(
+        "INSERT INTO public.audit_events (actor_user_id, action, resource_type, resource_id, metadata) VALUES ($1, 'media.uploaded', 'media_asset', $2, $3::jsonb)",
+        [auth.actorId, id, JSON.stringify({ contentType, byteSize: bytes.byteLength })],
+      );
     } else {
       await upsertBlobMediaAsset({
-        id, blob_path: blob.pathname, original_filename: file.name, content_type: file.type, byte_size: file.size,
-        alt_text: String(form.get("altText") || "").slice(0, 1000),
-        caption: String(form.get("caption") || "").slice(0, 1000),
-        credit: String(form.get("credit") || "").slice(0, 500),
+        id, blob_path: blob.pathname, original_filename: originalFilename, content_type: contentType, byte_size: bytes.byteLength,
+        alt_text: altText, caption, credit,
         permission_status: "not_recorded", permission_notes: "", status: "draft",
         created_at: new Date().toISOString(), usages: [],
       });
     }
-    return NextResponse.json({ id, pathname: blob.pathname, filename: file.name, contentType: file.type, size: file.size });
+    return NextResponse.json({ id, pathname: blob.pathname, filename: originalFilename, contentType, size: bytes.byteLength });
   } catch (error) {
-    return NextResponse.json({ error: error instanceof Error ? error.message : "Image upload failed." }, { status: 500 });
+    console.error("Media upload failed", { name: (error as Error)?.name ?? "Error" });
+    return jsonError("The image could not be stored. Please try again.", 500);
   }
 }

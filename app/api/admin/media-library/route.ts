@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createHash } from "node:crypto";
-import { hasAdminPermission } from "../../../../lib/admin-auth";
+import { requireAdmin } from "../../../../lib/admin-auth";
 import { isDatabaseContentStoreEnabled } from "../../../../lib/content-store";
 import { queryDatabase } from "../../../../db/client";
 import { readHistoryContent } from "../../../../lib/history-cms";
@@ -96,9 +96,8 @@ async function readBlobFallbackAssets(): Promise<Array<BlobMediaAsset & { usages
 }
 
 export async function GET(request: NextRequest) {
-  if (!(await hasAdminPermission(request, "media.edit"))) {
-    return NextResponse.json({ error: "You do not have permission to manage media." }, { status: 403 });
-  }
+  const auth = await requireAdmin(request, "media.edit", "You do not have permission to manage media.");
+  if ("response" in auth) return auth.response;
   if (!isDatabaseContentStoreEnabled()) {
     try { return NextResponse.json({ assets: await readBlobFallbackAssets(), allowPermanentDelete: true }, { headers: { "Cache-Control": "no-store" } }); }
     catch { return NextResponse.json({ error: "The private media library could not be loaded." }, { status: 503 }); }
@@ -163,9 +162,8 @@ export async function PUT(request: NextRequest) {
     return NextResponse.json({ error: "The media details are incomplete or invalid." }, { status: 400 });
   }
   const permission = body.status === "published" ? "media.publish" : body.status === "archived" ? "media.archive" : "media.edit";
-  if (!(await hasAdminPermission(request, permission))) {
-    return NextResponse.json({ error: "You do not have permission to make this media change." }, { status: 403 });
-  }
+  const changeAuth = await requireAdmin(request, permission, "You do not have permission to make this media change.");
+  if ("response" in changeAuth) return changeAuth.response;
   if (body.status === "published" && !body.altText.trim()) {
     return NextResponse.json({ error: "Add alternative text before publishing this image." }, { status: 400 });
   }
@@ -252,9 +250,8 @@ export async function PUT(request: NextRequest) {
 }
 
 export async function DELETE(request: NextRequest) {
-  if (!(await hasAdminPermission(request, "media.archive"))) {
-    return NextResponse.json({ error: "You do not have permission to delete media." }, { status: 403 });
-  }
+  const auth = await requireAdmin(request, "media.archive", "You do not have permission to delete media.");
+  if ("response" in auth) return auth.response;
   const body = await request.json().catch(() => null) as { id?: string } | null;
   if (!body?.id || !/^[0-9a-f-]{36}$/i.test(body.id)) {
     return NextResponse.json({ error: "A valid media record ID is required." }, { status: 400 });
