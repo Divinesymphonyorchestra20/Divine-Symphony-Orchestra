@@ -27,7 +27,8 @@ x-api-env: &api-env
   DSO_OWNER_SETUP_TOKEN: ${DSO_OWNER_SETUP_TOKEN:-}
   DSO_FINGERPRINT_PEPPER: ${DSO_FINGERPRINT_PEPPER:?}
   DSO_PROXY_SECRET: ${DSO_PROXY_SECRET:?}
-  DSO_ALLOWED_ORIGINS: https://${DSO_HOSTNAME:?}
+  # Admin requests are accepted only from these origins. DSO_EXTRA_ORIGINS (comma-separated) adds others, e.g. staging.
+  DSO_ALLOWED_ORIGINS: https://${DSO_HOSTNAME:?},${DSO_EXTRA_ORIGINS:-}
   # Only the website container talks to the API, over the private network below.
   DSO_TRUSTED_PROXIES: 10.0.47.0/24
 

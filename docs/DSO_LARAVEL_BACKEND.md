@@ -77,7 +77,7 @@ Last tested by importing the local PostgreSQL copy into a fresh database: every 
 
 ## Self-hosted deployment (Docker + Cloudflare Tunnel)
 
-Staging runs at **https://staging.dsorchestra.org** on the server `172.10.10.50`, in `~/apps/dso`. It's a Docker Compose project named `dso` (files in `deploy/`):
+The site runs at **https://dsorchestra.org** (also **https://staging.dsorchestra.org**) on the server `172.10.10.50`, in `~/apps/dso`. It's a Docker Compose project named `dso` (files in `deploy/`):
 
 | Container | Role | Reachable from |
 |---|---|---|
@@ -111,7 +111,7 @@ ssh 172.10.10.50 "cd ~/apps/dso/deploy && docker compose build && docker compose
 
 - The tunnel container uses Cloudflare's DNS (`1.1.1.1`), because Docker's default resolver on this server times out.
 - TLS ends at Cloudflare, so the website trusts `X-Forwarded-Proto`/`Host` and `cf-connecting-ip`. Only the tunnel can reach it.
-- **Going live on dsorchestra.org:** in Cloudflare, go to Networking → Tunnels → dso-staging → Routes and add `dsorchestra.org` (and `www`). Then set `DSO_HOSTNAME` in `.env` to the new name and run `docker compose up -d`. `DSO_ALLOWED_ORIGINS` accepts one origin, so the API follows the new name.
+- **Live address:** `https://dsorchestra.org` (`DSO_HOSTNAME`). `www.dsorchestra.org` is redirected to it by a Cloudflare redirect rule, and `staging.dsorchestra.org` serves the same site; it is listed in `DSO_EXTRA_ORIGINS` so admin sign-in works there too. To change the name, add the route under Networking → Tunnels → dso-staging → Routes, set `DSO_HOSTNAME` in `.env`, and run `docker compose up -d`.
 
 ## How the website talks to the API
 

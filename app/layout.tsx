@@ -6,7 +6,7 @@ import { readPublishedSiteContent } from "../lib/site-content-cms";
 
 export const dynamic = "force-dynamic";
 
-const siteUrl = new URL("https://divine-symphony-orchestra.vercel.app");
+const siteUrl = new URL("https://dsorchestra.org");
 
 const defaultMetadata: Metadata = {
   metadataBase: siteUrl,
