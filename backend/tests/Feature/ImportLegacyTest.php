@@ -101,6 +101,7 @@ class ImportLegacyTest extends TestCase
                 'byte_size' => 70, 'alt_text' => 'Choir in 1998', 'caption' => 'Archive', 'credit' => 'DSO', 'permission_status' => 'approved', 'permission_notes' => '',
                 'status' => 'published', 'created_at' => $at]]),
         ];
+        $tables = array_merge($tables, $override['tables'] ?? []);
         $blobs = array_merge($blobs, $override['blobs'] ?? []);
 
         File::ensureDirectoryExists($this->dir);
@@ -160,6 +161,28 @@ class ImportLegacyTest extends TestCase
 
         $this->assertTrue(DB::table('audit_events')->where('action', 'legacy.imported')->exists());
         $this->assertTrue(DB::table('audit_events')->where('action', 'content.published')->where('actor_user_id', $this->ids['user'])->exists());
+    }
+
+    public function test_a_seeded_name_reused_by_a_new_instrument_does_not_collide(): void
+    {
+        // The old site renamed the seeded "Violin" to "Violin I" and added a new "Violin" (listed first).
+        $at = '2026-06-01T10:00:00.000Z';
+        $group = (string) Str::uuid();
+        [$general, $first] = [(string) Str::uuid(), (string) Str::uuid()];
+        $this->writeExport(['tables' => [
+            'people_instrument_groups' => [['id' => $group, 'name' => 'Violins', 'slug' => 'violins', 'display_order' => 0, 'active' => true, 'created_at' => $at, 'updated_at' => $at]],
+            'people_instruments' => [
+                ['id' => $general, 'group_id' => $group, 'name' => 'Violin', 'slug' => 'violin-general', 'display_order' => 0, 'active' => true, 'created_at' => $at, 'updated_at' => $at],
+                ['id' => $first, 'group_id' => $group, 'name' => 'Violin I', 'slug' => 'violin', 'display_order' => 1, 'active' => true, 'created_at' => $at, 'updated_at' => $at],
+            ],
+            'people_musician_instruments' => [], 'people_record_revisions' => [],
+        ]]);
+
+        $this->artisan('dso:import-legacy', ['path' => $this->dir])->assertSuccessful();
+
+        $violins = DB::table('people_instruments')->whereIn('slug', ['violin', 'violin-general'])->orderBy('slug')->pluck('name', 'slug')->all();
+        $this->assertSame(['violin' => 'Violin I', 'violin-general' => 'Violin'], $violins);
+        $this->assertSame(0, DB::table('people_instruments')->where('name', 'like', '~import%')->count());
     }
 
     public function test_dry_run_writes_nothing(): void

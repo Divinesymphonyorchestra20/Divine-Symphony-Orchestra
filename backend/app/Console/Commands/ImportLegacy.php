@@ -251,38 +251,49 @@ class ImportLegacy extends Command
     private function mergeGroups(array $rows): int
     {
         $existing = DB::table('people_instrument_groups')->pluck('id', 'slug')->all();
-        foreach ($rows as $row) {
-            if (isset($existing[$row['slug']])) {
-                $this->registry['groups'][$row['id']] = $existing[$row['slug']];
-                DB::table('people_instrument_groups')->where('id', $existing[$row['slug']])->update([
-                    'name' => $row['name'], 'display_order' => $row['display_order'], 'active' => (int) $row['active'],
-                ]);
-            } else {
-                $this->insertRows('people_instrument_groups', [$row]);
-                $this->registry['groups'][$row['id']] = $row['id'];
-            }
-        }
 
-        return count($rows);
+        return $this->mergeRegistry('people_instrument_groups', 'groups', $rows, fn (array $row) => $existing[$row['slug']] ?? null);
     }
 
+    /** Matches old instruments to the seeded ones by group and slug (keeping the old names and order); adds the rest. */
     private function mergeInstruments(array $rows): int
     {
         $existing = [];
         foreach (DB::table('people_instruments')->get(['id', 'group_id', 'slug']) as $instrument) {
             $existing[$instrument->group_id.'|'.$instrument->slug] = $instrument->id;
         }
+        $rows = array_map(fn (array $row) => ['group_id' => $this->registry['groups'][$row['group_id']] ?? $row['group_id']] + $row, $rows);
+
+        return $this->mergeRegistry('people_instruments', 'instruments', $rows, fn (array $row) => $existing[$row['group_id'].'|'.$row['slug']] ?? null);
+    }
+
+    /**
+     * Applies the old names to the matched seeded rows before adding the old-only rows, because names are unique
+     * (per group for instruments): the old site may have renamed a seeded entry and reused its name for a new one,
+     * e.g. "Violin" became "Violin I" and a new "Violin" was added. Matched rows first get a temporary unique name
+     * so that names swapped between them cannot collide either.
+     *
+     * @param  callable(array): ?string  $match  the seeded row's id for an old row, or null when there is none
+     */
+    private function mergeRegistry(string $table, string $kind, array $rows, callable $match): int
+    {
+        $matched = [];
         foreach ($rows as $row) {
-            $row['group_id'] = $this->registry['groups'][$row['group_id']] ?? $row['group_id'];
-            $key = $row['group_id'].'|'.$row['slug'];
-            if (isset($existing[$key])) {
-                $this->registry['instruments'][$row['id']] = $existing[$key];
-                DB::table('people_instruments')->where('id', $existing[$key])->update([
-                    'name' => $row['name'], 'display_order' => $row['display_order'], 'active' => (int) $row['active'],
-                ]);
-            } else {
-                $this->insertRows('people_instruments', [$row]);
-                $this->registry['instruments'][$row['id']] = $row['id'];
+            if (($id = $match($row)) !== null) {
+                $matched[$id] = $row;
+                $this->registry[$kind][$row['id']] = $id;
+                DB::table($table)->where('id', $id)->update(['name' => '~import '.$id]);
+            }
+        }
+        foreach ($matched as $id => $row) {
+            DB::table($table)->where('id', $id)->update([
+                'name' => $row['name'], 'display_order' => $row['display_order'], 'active' => (int) $row['active'],
+            ]);
+        }
+        foreach ($rows as $row) {
+            if (! isset($this->registry[$kind][$row['id']])) {
+                $this->insertRows($table, [$row]);
+                $this->registry[$kind][$row['id']] = $row['id'];
             }
         }
 
