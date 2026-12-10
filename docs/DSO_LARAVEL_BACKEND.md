@@ -75,6 +75,44 @@ What it does:
 
 Last tested by importing the local PostgreSQL copy into a fresh database: every row and content document matched the source.
 
+## Self-hosted deployment (Docker + Cloudflare Tunnel)
+
+Staging runs at **https://staging.dsorchestra.org** on the server `172.10.10.50`, in `~/apps/dso`. It's a Docker Compose project named `dso` (files in `deploy/`):
+
+| Container | Role | Reachable from |
+|---|---|---|
+| `mysql` | MySQL 8.4, data in the `dso_mysql-data` volume | private network only |
+| `api` + `api-nginx` | Laravel on PHP 8.2 FPM | private network only |
+| `scheduler` | `php artisan schedule:work` (daily security purge) | private network only |
+| `web` | Next.js (standalone build) | the tunnel, plus `127.0.0.1:18750` on the server for checks |
+| `tunnel` | `cloudflared`, tunnel **dso-staging** in the Cloudflare account that holds dsorchestra.org | outbound only |
+
+- The private network (`10.0.47.0/24`) has no internet access.
+- Database accounts are limited to that network.
+- Nothing else on the server (nginx, Apache, Hestia, mail, other Docker apps) is used or changed.
+
+**Secrets** are in `~/apps/dso/deploy/.env` on the server, readable only by its owner. `setup-server.sh` generates them, and `set-tunnel-token.sh` stores the tunnel token. They are never committed; back up that file somewhere safe.
+
+**Update to a new version.** From the repository root on your PC:
+
+```
+git ls-files --cached --others --exclude-standard | tar -czf /tmp/dso.tgz -T -
+scp /tmp/dso.tgz 172.10.10.50:/tmp/ && ssh 172.10.10.50 "tar -xzf /tmp/dso.tgz -C ~/apps/dso && rm /tmp/dso.tgz"
+ssh 172.10.10.50 "cd ~/apps/dso/deploy && docker compose build && docker compose --profile tunnel up -d && docker compose exec -T api php artisan migrate --database=migrator --force && docker compose exec -T api php artisan dso:db:grant --host=10.0.47.%"
+```
+
+**Useful commands** (in `~/apps/dso/deploy` on the server):
+
+- `docker compose ps`: container status.
+- `docker compose logs -f web api tunnel`: live logs.
+- `docker compose exec api php artisan dso:admin:password <email>`: set an administrator's password.
+
+**Notes:**
+
+- The tunnel container uses Cloudflare's DNS (`1.1.1.1`), because Docker's default resolver on this server times out.
+- TLS ends at Cloudflare, so the website trusts `X-Forwarded-Proto`/`Host` and `cf-connecting-ip`. Only the tunnel can reach it.
+- **Going live on dsorchestra.org:** in Cloudflare, go to Networking → Tunnels → dso-staging → Routes and add `dsorchestra.org` (and `www`). Then set `DSO_HOSTNAME` in `.env` to the new name and run `docker compose up -d`. `DSO_ALLOWED_ORIGINS` accepts one origin, so the API follows the new name.
+
 ## How the website talks to the API
 
 - `lib/backend-api.ts` is the only code that calls Laravel. It runs on the Next.js server and is never sent to the browser.

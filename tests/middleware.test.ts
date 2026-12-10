@@ -14,6 +14,19 @@ describe("cross-site request guard", () => {
     expect(middleware(request("PUT", { origin: "https://dso.example", "sec-fetch-site": "same-origin" })).status).toBe(200);
   });
 
+  it("accepts the public HTTPS origin behind a TLS-terminating proxy", () => {
+    const proxied = new NextRequest("http://0.0.0.0:3000/api/admin/login", {
+      method: "POST",
+      headers: { origin: "https://dso.example", host: "dso.example", "x-forwarded-proto": "https", "sec-fetch-site": "same-origin" },
+    });
+    expect(middleware(proxied).status).toBe(200);
+    const forged = new NextRequest("http://0.0.0.0:3000/api/admin/login", {
+      method: "POST",
+      headers: { origin: "https://evil.example", host: "dso.example", "x-forwarded-proto": "https" },
+    });
+    expect(middleware(forged).status).toBe(403);
+  });
+
   it("blocks writes from another origin", () => {
     expect(middleware(request("POST", { origin: "https://evil.example" })).status).toBe(403);
     expect(middleware(request("POST", { origin: "https://dso.example.evil.example" })).status).toBe(403);

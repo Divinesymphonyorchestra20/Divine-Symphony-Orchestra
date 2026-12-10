@@ -37,6 +37,13 @@ describe("forwarded headers", () => {
   });
 });
 
+describe("client IP", () => {
+  it("prefers the address Cloudflare reports", () => {
+    const headers = forwardedHeaders(browserRequest("GET", { headers: { "cf-connecting-ip": "198.51.100.7" } }));
+    expect(headers.get("x-forwarded-for")).toBe("198.51.100.7");
+  });
+});
+
 describe("proxyToBackend", () => {
   it("forwards method, path, query and body, and relays status, cookies and safe headers", async () => {
     const fetchMock = vi.fn(async () => new Response('{"ok":true}', {

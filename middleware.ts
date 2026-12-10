@@ -16,12 +16,12 @@ export function middleware(request: NextRequest) {
 
   const origin = request.headers.get("origin");
   const fetchSite = request.headers.get("sec-fetch-site");
-  const expected = request.nextUrl.origin;
+  const expected = expectedOrigins(request);
 
   let crossSite = fetchSite === "cross-site";
   if (origin && origin !== "null") {
     try {
-      crossSite ||= new URL(origin).origin !== expected;
+      crossSite ||= !expected.has(new URL(origin).origin);
     } catch {
       crossSite = true;
     }
@@ -36,6 +36,25 @@ export function middleware(request: NextRequest) {
     );
   }
   return NextResponse.next();
+}
+
+/**
+ * The site's own origin. Behind a TLS-terminating proxy (the Cloudflare tunnel) the server itself is reached
+ * over plain HTTP, so the scheme and host the visitor used come from X-Forwarded-Proto and Host. Only the
+ * proxy can reach the website server in that setup, so these headers are trustworthy.
+ */
+function expectedOrigins(request: NextRequest): Set<string> {
+  const origins = new Set([request.nextUrl.origin]);
+  const host = request.headers.get("x-forwarded-host") || request.headers.get("host");
+  const proto = request.headers.get("x-forwarded-proto")?.split(",")[0]?.trim();
+  if (host && (proto === "https" || proto === "http")) {
+    try {
+      origins.add(new URL(`${proto}://${host}`).origin);
+    } catch {
+      // Malformed host header: only the URL's own origin is accepted.
+    }
+  }
+  return origins;
 }
 
 export const config = {

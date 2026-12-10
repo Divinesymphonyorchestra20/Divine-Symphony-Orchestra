@@ -35,6 +35,8 @@ const securityHeaders = [
 ];
 
 const nextConfig: NextConfig = {
+  // Self-contained server build for the Docker image (deploy/web.Dockerfile).
+  output: "standalone",
   poweredByHeader: false,
   reactStrictMode: true,
   async headers() {

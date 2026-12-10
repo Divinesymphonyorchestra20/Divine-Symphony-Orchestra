@@ -1,0 +1,16 @@
+.git
+.claude
+.local
+.next
+node_modules
+**/.env
+**/.env.*
+!.env.example
+backend/vendor
+backend/storage/app/private/*
+backend/storage/logs/*
+backend/storage/framework/**/*
+backend/tests
+backend/database/data
+deploy/.env
+coverage
